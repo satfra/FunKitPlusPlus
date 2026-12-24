@@ -1,0 +1,8 @@
+# A two-point function in vacuum: p with |p| = P along axis 0, and the loop momentum with |l1| = L at the angle
+# arccos(cosL) to it.
+[frame.propagator]
+loop = ["L", "cosL"]
+external = ["P"]
+[frame.propagator.momenta]
+p  = ["P", "0", "0", "0"]
+l1 = ["L cosL", "L Sqrt[1 - cosL^2]", "0", "0"]

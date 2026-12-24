@@ -1,0 +1,16 @@
+# Exported from TensorBases by scripts/export_tensorbases_toml.m; regenerate rather than edit.
+[basis.AA]
+description = "Gluon propagator basis (Vacuum)"
+author = "FR Sattler"
+fields = ["A", "A"]
+groups = { color = "SU" }
+legs = [
+  { momentum = "p1", indices = ["mu", "a1"], types = ["Lorentz", "adj(color)"] },
+  { momentum = "p2", indices = ["nu", "a2"], types = ["Lorentz", "adj(color)"] },
+]
+momentum_conservation = { p2 = "-p1" }
+names = ["transverse", "longitudinal"]
+elements = [
+  "(delta[color, a1, a2] transProj[p2, mu, nu])/2",
+  "(delta[color, a1, a2] longProj[p2, mu, nu])/2",
+]

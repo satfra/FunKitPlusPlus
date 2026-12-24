@@ -1,0 +1,17 @@
+{
+	"input":{
+		"equation":[{"name": "result", "terms": [[{"prefactor":1},{"type":"S","legs":[["A",-101],["A",-102]]}],[{"prefactor":"-1\/2"},{"type":"S","legs":[["A",-102],["A",-1],["A",-2]]},{"type":"Propagator","legs":[["A",2],["A",3]]},{"type":"GammaN","legs":[["A",-101],["A",-4],["A",-3]]},{"type":"Propagator","legs":[["A",1],["A",4]]}],[{"prefactor":"1\/2"},{"type":"S","legs":[["A",-101],["A",-102],["A",-5],["A",-6]]},{"type":"Propagator","legs":[["A",6],["A",5]]}],[{"prefactor":"1\/2"},{"type":"S","legs":[["A",-102],["A",-7],["A",-8],["A",-9]]},{"type":"Propagator","legs":[["A",9],["A",10]]},{"type":"GammaN","legs":[["A",-101],["A",-11],["A",-10]]},{"type":"Propagator","legs":[["A",11],["A",12]]},{"type":"Propagator","legs":[["A",8],["A",13]]},{"type":"GammaN","legs":[["A",-14],["A",-13],["A",-12]]},{"type":"Propagator","legs":[["A",7],["A",14]]}],[{"prefactor":"-1\/6"},{"type":"S","legs":[["A",-102],["A",-15],["A",-16],["A",-17]]},{"type":"Propagator","legs":[["A",17],["A",18]]},{"type":"Propagator","legs":[["A",16],["A",19]]},{"type":"GammaN","legs":[["A",-101],["A",-20],["A",-19],["A",-18]]},{"type":"Propagator","legs":[["A",15],["A",20]]}],[{"prefactor":1},{"type":"S","legs":[["A",-102],["cb",-21],["c",-22]]},{"type":"Propagator","legs":[["c",23],["cb",21]]},{"type":"GammaN","legs":[["A",-101],["cb",-24],["c",-23]]},{"type":"Propagator","legs":[["c",22],["cb",24]]}]]}],
+		"fields":{"commuting":[{"name":"A","indices":["v$10890","col$10890"]}],"grassmann":[{"pair":["cb","c"],"indices":["col$10890"],"statistics":"Bose"}]},
+		"objects":{"constant":["Rdot","S"]},
+		"truncation":{"GammaN":[["A","A"],["A","A","A"],["A","A","A","A"],["A","cb","c"],["cb","c"]],"Propagator":[["A","A"],["cb","c"]],"Rdot":[["A","A"],["cb","c"]],"S":[["A","A"],["A","A","A"],["A","A","A","A"],["cb","c"],["cb","c","A"]]},
+		"run":{"truncate":false,"simplify":false}
+	},
+	"routed":[
+		{"names":["p1"],"fermi":[false],"legs":[[[-1],[1]]]},
+		{"names":["p1","l1"],"fermi":[false,false],"legs":[[[1,0],[0,-1],[-1,1]],[[1,-1],[-1,1]],[[-1,0],[0,1],[1,-1]],[[0,1],[0,-1]]]},
+		{"names":["p1","l1"],"fermi":[false,false],"legs":[[[-1,0],[1,0],[0,-1],[0,1]],[[0,-1],[0,1]]]},
+		{"names":["p1","l1","l2"],"fermi":[false,false,false],"legs":[[[1,0,0],[0,0,-1],[0,1,0],[-1,-1,1]],[[1,1,-1],[-1,-1,1]],[[-1,0,0],[0,-1,1],[1,1,-1]],[[0,1,-1],[0,-1,1]],[[0,-1,0],[0,1,0]],[[0,0,1],[0,-1,0],[0,1,-1]],[[0,0,1],[0,0,-1]]]},
+		{"names":["p1","l1","l2"],"fermi":[false,false,false],"legs":[[[1,0,0],[0,0,-1],[0,1,0],[-1,-1,1]],[[1,1,-1],[-1,-1,1]],[[0,-1,0],[0,1,0]],[[-1,0,0],[0,0,1],[0,-1,0],[1,1,-1]],[[0,0,1],[0,0,-1]]]},
+		{"names":["p1","l1"],"fermi":[false,false],"legs":[[[1,0],[-1,1],[0,-1]],[[-1,1],[1,-1]],[[-1,0],[0,1],[1,-1]],[[0,1],[0,-1]]]}
+	]
+}

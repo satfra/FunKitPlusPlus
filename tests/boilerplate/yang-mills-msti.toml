@@ -1,0 +1,207 @@
+# The modified Slavnov-Taylor identity of Yang-Mills theory in Landau gauge,
+#   Gamma_{,Q^a} Gamma_{,a} = R_{ab} G^{bc} Gamma_{c Q^a},
+# written out for the BRST sources Q = QA, Qc, Qcb of the fields A, c, cb; the ghosts have a minus sign in the supertrace.
+# Differentiated by (A, c) and by (c, c, cb), and projected. "left" has no loop; "loop" is the integrand of the right.
+#
+# B is the auxiliary field of the gauge fixing, s cb = B. Then Landau gauge needs no limit: the gluon propagator is
+# transverse, and Qcb couples to B, which mixes with the gluon.
+
+[groups.colour]
+algebra = "SU"
+N = "Nc"
+
+[symbols]
+parameters = ["mA2", "zL", "gc", "gL"] # gluon mass parameter, longitudinal kinetic term, couplings of A cb c and c c Qc
+functions = ["ZA[p]", "Zc[p]", "ZA3[p]", "RA[p2]", "Rc[p2]"]
+
+[[fields.commuting]]
+name = "A"
+indices = ["Lorentz", "adj(colour)"]
+[[fields.commuting]]
+name = "B"
+indices = ["adj(colour)"]
+[[fields.grassmann]]
+pair = ["cb", "c"]
+indices = ["adj(colour)"]
+statistics = "Bose"
+[[fields.grassmann_source]]
+name = "QA"
+indices = ["Lorentz", "adj(colour)"]
+statistics = "Bose"
+[[fields.commuting_source]]
+name = "Qc"
+indices = ["adj(colour)"]
+[[fields.commuting_source]]
+name = "Qcb"
+indices = ["adj(colour)"]
+
+[truncation]
+GammaN = [["A", "A"], ["cb", "c"], ["A", "A", "A"], ["A", "cb", "c"],
+          ["c", "QA"], ["A", "c", "QA"], ["c", "c", "Qc"], ["B", "Qcb"]]
+Propagator = [["A", "A"], ["A", "B"], ["cb", "c"]]
+R = [["A", "A"], ["cb", "c"]]
+
+# ---------------------------------------- Rules ----------------------------------------
+[[rule]]
+object = "Propagator"
+fields = ["A", "A"]
+basis = "AA"
+inverse_dressings = { 1 = "ZA[pabs[p1]] sp[p1, p1] + RA[sp[p1, p1]]" }
+[[rule]]
+object = "Propagator"
+fields = ["A", "B"]
+legs = [{ momentum = "q1", Lorentz = "m1", colour = "a1" }, { momentum = "q2", colour = "a2" }]
+expr = "-vec[q1, m1]/sp[q1, q1] delta[a1, a2]"
+[[rule]]
+object = "Propagator"
+fields = ["cb", "c"]
+basis = "cbc"
+inverse_dressings = { 1 = "-(Zc[pabs[p1]] sp[p1, p1] + Rc[sp[p1, p1]])" }
+[[rule]]
+object = "R"
+fields = ["A", "A"]
+basis = "AA"
+dressings = { 1 = "RA[sp[p1, p1]]" }
+[[rule]]
+object = "R"
+fields = ["cb", "c"]
+basis = "cbc"
+dressings = { 1 = "-Rc[sp[p1, p1]]" }
+
+[[rule]]
+object = "GammaN"
+fields = ["A", "A"]
+legs = [{ momentum = "q1", Lorentz = "m1", colour = "a1" },
+        { momentum = "q2", Lorentz = "m2", colour = "a2" }]
+expr = "delta[a1, a2] (delta[m1, m2] (ZA[pabs[q2]] sp[q2, q2] + mA2) - (ZA[pabs[q2]] - zL) vec[q2, m1] vec[q2, m2])"
+[[rule]]
+object = "GammaN"
+fields = ["cb", "c"]
+basis = "cbc"
+dressings = { 1 = "-Zc[pabs[p1]] sp[p1, p1]" }
+[[rule]]
+object = "GammaN"
+fields = ["A", "A", "A"]
+basis = "AAAClass"
+dressings = { 1 = "ZA3[symPoint[p1, p2, p3]]" }
+[[rule]]
+object = "GammaN"
+fields = ["A", "cb", "c"]
+legs = [{ momentum = "q1", Lorentz = "m1", colour = "a1" }, { momentum = "q2", colour = "a2" },
+        { momentum = "q3", colour = "a3" }]
+expr = "I gc f[a1, a2, a3] vec[q2, m1]"
+
+[[rule]]
+object = "GammaN"
+fields = ["c", "QA"]
+legs = [{ momentum = "q1", colour = "a1" }, { momentum = "q2", Lorentz = "m2", colour = "a2" }]
+expr = "Zc[pabs[q2]] vec[q2, m2] delta[a1, a2]"
+[[rule]]
+object = "GammaN"
+fields = ["A", "c", "QA"]
+legs = [{ momentum = "q1", Lorentz = "m1", colour = "a1" }, { momentum = "q2", colour = "a2" },
+        { momentum = "q3", Lorentz = "m3", colour = "a3" }]
+expr = "I gc f[a1, a2, a3] delta[m1, m3]"
+[[rule]]
+object = "GammaN"
+fields = ["c", "c", "Qc"]
+legs = [{ momentum = "q1", colour = "a1" }, { momentum = "q2", colour = "a2" },
+        { momentum = "q3", colour = "a3" }]
+expr = "I gL f[a1, a2, a3]"
+[[rule]]
+object = "GammaN"
+fields = ["B", "Qcb"]
+legs = [{ momentum = "q1", colour = "a1" }, { momentum = "q2", colour = "a2" }]
+expr = "delta[a1, a2]"
+
+# ---------------------------------------- Kinematics ----------------------------------------
+[frame.softGhost] # p2 vanishes
+loop = ["L", "cosL"]
+external = ["P"]
+[frame.softGhost.momenta]
+p1 = ["P", "0", "0", "0"]
+p2 = ["0", "0", "0", "0"]
+l1 = ["L cosL", "L Sqrt[1 - cosL^2]", "0", "0"]
+
+[kernel_defaults]
+backend = "form"
+values = { Nc = 3 }
+arguments = ["ZA", "Zc", "RA", "Rc", "ZA3", "mA2", "zL", "gc", "gL"]
+
+# ---------------------------------------- A, c ----------------------------------------
+[[equation]]
+name = "gluonLeft"
+terms = """
+  FDOp[A[x]] FDOp[c[y]]
+    (GammaN[QA[a]] GammaN[A[-a]] + GammaN[Qc[a]] GammaN[c[-a]] + GammaN[Qcb[a]] GammaN[cb[-a]])
+"""
+[equation.legs]
+x = { momentum = "p", Lorentz = "mu", colour = "a1" }
+y = { momentum = "-p", colour = "a2" }
+[[equation.contract]]
+name = "projected"
+expr = "vec[p, mu] delta[a1, a2]/((Nc^2 - 1) sp[p, p])"
+[[equation.kernel]]
+name = "gluonLeft"
+contracts = ["projected"]
+frame = "propagator"
+
+[[equation]]
+name = "gluonLoop"
+terms = """
+  FDOp[A[x]] FDOp[c[y]] R[AnyField[-a], AnyField[-b]] Propagator[AnyField[b], AnyField[d]]
+    (GammaN[AnyField[-d], QA[a]] - GammaN[AnyField[-d], Qc[a]] - GammaN[AnyField[-d], Qcb[a]])
+"""
+routing_anchor = "R"
+[equation.legs]
+x = { momentum = "p", Lorentz = "mu", colour = "a1" }
+y = { momentum = "-p", colour = "a2" }
+[[equation.contract]]
+name = "projected"
+expr = "vec[p, mu] delta[a1, a2]/((Nc^2 - 1) sp[p, p])"
+[[equation.kernel]]
+name = "gluonLoop"
+contracts = ["projected"]
+frame = "propagator"
+
+# ---------------------------------------- c, c, cb ----------------------------------------
+[[equation]]
+name = "ghostLeft"
+terms = """
+  FDOp[c[x]] FDOp[c[y]] FDOp[cb[z]]
+    (GammaN[QA[a]] GammaN[A[-a]] + GammaN[Qc[a]] GammaN[c[-a]] + GammaN[Qcb[a]] GammaN[cb[-a]])
+"""
+[equation.legs]
+x = { momentum = "p1", colour = "a1" }
+y = { momentum = "p2", colour = "a2" }
+z = { momentum = "-p1 - p2", colour = "a3" }
+[[equation.contract]]
+name = "projected"
+expr = "-I f[a1, a2, a3]/(Nc (Nc^2 - 1) sp[p1, p1])"
+[[equation.kernel]]
+name = "ghostLeft"
+contracts = ["projected"]
+frame = "softGhost"
+
+[[equation]]
+name = "ghostLoop"
+terms = """
+  FDOp[c[x]] FDOp[c[y]] FDOp[cb[z]] R[AnyField[-a], AnyField[-b]] Propagator[AnyField[b], AnyField[d]]
+    (GammaN[AnyField[-d], QA[a]] - GammaN[AnyField[-d], Qc[a]] - GammaN[AnyField[-d], Qcb[a]])
+"""
+routing_anchor = "R"
+[equation.legs]
+x = { momentum = "p1", colour = "a1" }
+y = { momentum = "p2", colour = "a2" }
+z = { momentum = "-p1 - p2", colour = "a3" }
+[[equation.contract]]
+name = "projected"
+expr = "-I f[a1, a2, a3]/(Nc (Nc^2 - 1) sp[p1, p1])"
+[[equation.kernel]]
+name = "ghostLoop"
+contracts = ["projected"]
+frame = "softGhost"
+
+[output]
+dir = "out"
+formats = ["wl"]

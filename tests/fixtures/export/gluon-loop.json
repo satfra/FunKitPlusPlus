@@ -1,0 +1,686 @@
+{
+ "format": "funkit-equation",
+ "version": 1,
+ "equation": "loop",
+ "theory": {
+  "groups": {
+   "colour": {
+    "algebra": "SU",
+    "N": 13
+   }
+  },
+  "index_types": {
+   "Lorentz": {
+    "dimension": 14
+   },
+   "adj(colour)": {
+    "group": "colour",
+    "representation": "adj",
+    "dimension": 16
+   }
+  }
+ },
+ "momenta": [
+  {
+   "name": "p",
+   "fermi": false,
+   "external": true
+  },
+  {
+   "name": "l1",
+   "fermi": false,
+   "external": false
+  }
+ ],
+ "scalars": [
+  {
+   "kind": "sp",
+   "head": "sp",
+   "momenta": [
+    [
+     1,
+     -1
+    ],
+    [
+     1,
+     -1
+    ]
+   ]
+  },
+  {
+   "kind": "mul",
+   "coefficient": 1,
+   "factors": [
+    [
+     0,
+     "1/2"
+    ]
+   ]
+  },
+  {
+   "kind": "call",
+   "head": "ZA",
+   "args": [
+    1
+   ]
+  },
+  {
+   "kind": "mul",
+   "coefficient": 1,
+   "factors": [
+    [
+     0,
+     1
+    ],
+    [
+     2,
+     1
+    ]
+   ]
+  },
+  {
+   "kind": "sp",
+   "head": "sp",
+   "momenta": [
+    [
+     1,
+     0
+    ],
+    [
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "kind": "mul",
+   "coefficient": 1,
+   "factors": [
+    [
+     4,
+     "1/2"
+    ]
+   ]
+  },
+  {
+   "kind": "call",
+   "head": "ZA3",
+   "args": [
+    5
+   ]
+  },
+  {
+   "kind": "sp",
+   "head": "sp",
+   "momenta": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "kind": "mul",
+   "coefficient": 1,
+   "factors": [
+    [
+     7,
+     "1/2"
+    ]
+   ]
+  },
+  {
+   "kind": "call",
+   "head": "ZA",
+   "args": [
+    8
+   ]
+  },
+  {
+   "kind": "mul",
+   "coefficient": 1,
+   "factors": [
+    [
+     7,
+     1
+    ],
+    [
+     9,
+     1
+    ]
+   ]
+  },
+  {
+   "kind": "number",
+   "value": 1
+  },
+  {
+   "kind": "mul",
+   "coefficient": 1,
+   "factors": [
+    [
+     4,
+     -1
+    ]
+   ]
+  },
+  {
+   "kind": "symbol",
+   "name": "Nc"
+  },
+  {
+   "kind": "number",
+   "value": 4
+  },
+  {
+   "kind": "mul",
+   "coefficient": 1,
+   "factors": [
+    [
+     13,
+     2
+    ]
+   ]
+  },
+  {
+   "kind": "add",
+   "constant": -1,
+   "terms": [
+    [
+     15,
+     1
+    ]
+   ]
+  }
+ ],
+ "external_indices": [
+  {
+   "superindex": 101,
+   "field": "A",
+   "momentum": [
+    1,
+    0
+   ],
+   "indices": [
+    "mu",
+    "a"
+   ],
+   "name": "x"
+  },
+  {
+   "superindex": 102,
+   "field": "A",
+   "momentum": [
+    -1,
+    0
+   ],
+   "indices": [
+    "nu",
+    "b"
+   ],
+   "name": "y"
+  }
+ ],
+ "indices": {
+  "mu": "Lorentz",
+  "a": "adj(colour)",
+  "nu": "Lorentz",
+  "b": "adj(colour)",
+  "rho": "Lorentz"
+ },
+ "diagrams": [
+  {
+   "skeleton": {
+    "coefficient": "1/2",
+    "objects": [
+     {
+      "type": "Propagator",
+      "fields": [
+       "A",
+       "A"
+      ],
+      "legs": [
+       {
+        "superindex": 103,
+        "momentum": [
+         1,
+         -1
+        ],
+        "indices": [
+         "mu$1",
+         "a$2"
+        ]
+       },
+       {
+        "superindex": 104,
+        "momentum": [
+         -1,
+         1
+        ],
+        "indices": [
+         "mu$3",
+         "a$4"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "GammaN",
+      "fields": [
+       "A",
+       "A",
+       "A"
+      ],
+      "legs": [
+       {
+        "superindex": -101,
+        "momentum": [
+         1,
+         0
+        ],
+        "indices": [
+         "mu",
+         "a"
+        ]
+       },
+       {
+        "superindex": -105,
+        "momentum": [
+         0,
+         -1
+        ],
+        "indices": [
+         "mu$5",
+         "a$6"
+        ]
+       },
+       {
+        "superindex": -103,
+        "momentum": [
+         -1,
+         1
+        ],
+        "indices": [
+         "mu$1",
+         "a$2"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "Propagator",
+      "fields": [
+       "A",
+       "A"
+      ],
+      "legs": [
+       {
+        "superindex": 106,
+        "momentum": [
+         0,
+         -1
+        ],
+        "indices": [
+         "mu$7",
+         "a$8"
+        ]
+       },
+       {
+        "superindex": 105,
+        "momentum": [
+         0,
+         1
+        ],
+        "indices": [
+         "mu$5",
+         "a$6"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "GammaN",
+      "fields": [
+       "A",
+       "A",
+       "A"
+      ],
+      "legs": [
+       {
+        "superindex": -102,
+        "momentum": [
+         -1,
+         0
+        ],
+        "indices": [
+         "nu",
+         "b"
+        ]
+       },
+       {
+        "superindex": -106,
+        "momentum": [
+         0,
+         1
+        ],
+        "indices": [
+         "mu$7",
+         "a$8"
+        ]
+       },
+       {
+        "superindex": -104,
+        "momentum": [
+         1,
+         -1
+        ],
+        "indices": [
+         "mu$3",
+         "a$4"
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "loop_momenta": [
+    "l1"
+   ],
+   "indices": {
+    "mu": "Lorentz",
+    "a": "adj(colour)",
+    "nu": "Lorentz",
+    "b": "adj(colour)",
+    "mu$1": "Lorentz",
+    "a$2": "adj(colour)",
+    "mu$3": "Lorentz",
+    "a$4": "adj(colour)",
+    "mu$5": "Lorentz",
+    "a$6": "adj(colour)",
+    "mu$7": "Lorentz",
+    "a$8": "adj(colour)"
+   },
+   "coefficient": "1/2",
+   "factors": [
+    {
+     "propagator": {
+      "basis": "AA",
+      "groups": {
+       "color": "colour"
+      },
+      "elements": [
+       1
+      ],
+      "inverse_dressings": [
+       3
+      ],
+      "momentum": [
+       1,
+       -1
+      ],
+      "legs": [
+       [
+        "mu$1",
+        "a$2"
+       ],
+       [
+        "mu$3",
+        "a$4"
+       ]
+      ]
+     }
+    },
+    {
+     "tensor": [
+      {
+       "coefficient": 6,
+       "factors": [
+        {
+         "head": "f",
+         "group": "colour",
+         "args": [
+          {
+           "index": "a"
+          },
+          {
+           "index": "a$6"
+          },
+          {
+           "index": "a$2"
+          }
+         ]
+        },
+        {
+         "head": "delta",
+         "args": [
+          {
+           "index": "mu"
+          },
+          {
+           "index": "mu$5"
+          }
+         ]
+        },
+        {
+         "head": "vec",
+         "args": [
+          {
+           "momentum": [
+            1,
+            0
+           ]
+          },
+          {
+           "index": "mu$1"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "propagator": {
+      "basis": "AA",
+      "groups": {
+       "color": "colour"
+      },
+      "elements": [
+       1
+      ],
+      "inverse_dressings": [
+       10
+      ],
+      "momentum": [
+       0,
+       -1
+      ],
+      "legs": [
+       [
+        "mu$7",
+        "a$8"
+       ],
+       [
+        "mu$5",
+        "a$6"
+       ]
+      ]
+     }
+    },
+    {
+     "tensor": [
+      {
+       "coefficient": 6,
+       "factors": [
+        {
+         "head": "f",
+         "group": "colour",
+         "args": [
+          {
+           "index": "b"
+          },
+          {
+           "index": "a$8"
+          },
+          {
+           "index": "a$4"
+          }
+         ]
+        },
+        {
+         "head": "delta",
+         "args": [
+          {
+           "index": "nu"
+          },
+          {
+           "index": "mu$7"
+          }
+         ]
+        },
+        {
+         "head": "vec",
+         "args": [
+          {
+           "momentum": [
+            -1,
+            0
+           ]
+          },
+          {
+           "index": "mu$3"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "contractions": [
+  {
+   "name": "proj",
+   "projector": "AA",
+   "groups": {
+    "color": "colour"
+   },
+   "elements": [
+    1
+   ],
+   "keep": [
+    1
+   ],
+   "legs": [
+    {
+     "momentum": [
+      -1,
+      0
+     ],
+     "indices": [
+      "nu",
+      "b"
+     ]
+    },
+    {
+     "momentum": [
+      1,
+      0
+     ],
+     "indices": [
+      "mu",
+      "a"
+     ]
+    }
+   ],
+   "prefactor": 11
+  },
+  {
+   "name": "elem",
+   "vertex": "AA",
+   "groups": {
+    "color": "colour"
+   },
+   "elements": [
+    1
+   ],
+   "gram": true,
+   "legs": [
+    {
+     "momentum": [
+      1,
+      0
+     ],
+     "indices": [
+      "mu",
+      "a"
+     ]
+    },
+    {
+     "momentum": [
+      -1,
+      0
+     ],
+     "indices": [
+      "nu",
+      "b"
+     ]
+    }
+   ],
+   "prefactor": 11
+  },
+  {
+   "name": "trace",
+   "tensor": [
+    {
+     "coefficient": 11,
+     "factors": [
+      {
+       "head": "delta",
+       "args": [
+        {
+         "index": "mu"
+        },
+        {
+         "index": "rho"
+        }
+       ]
+      },
+      {
+       "head": "delta",
+       "args": [
+        {
+         "index": "rho"
+        },
+        {
+         "index": "nu"
+        }
+       ]
+      },
+      {
+       "head": "delta",
+       "group": "colour",
+       "args": [
+        {
+         "index": "a"
+        },
+        {
+         "index": "b"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "prefactor": 12
+  },
+  {
+   "name": "full"
+  }
+ ]
+}

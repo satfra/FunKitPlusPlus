@@ -1,0 +1,11 @@
+# A two-point function at finite temperature: p with spatial part of length P along axis 1, and the loop momentum with
+# spatial part of length L at the angle arccos(cosL) to it. Component 0 is the Matsubara frequency: omega for p, and for
+# the loop omegaL, which is bosonic (2 Pi n T); the fermionic loop momentum lf1 has omegaL + Pi T.
+[frame.propagatorFT]
+loop = ["L", "cosL", "omegaL"]
+external = ["omega", "P"]
+parameters = ["T"]
+[frame.propagatorFT.momenta]
+p   = ["omega", "P", "0", "0"]
+l1  = ["omegaL", "L cosL", "L Sqrt[1 - cosL^2]", "0"]
+lf1 = ["omegaL + Pi T", "L cosL", "L Sqrt[1 - cosL^2]", "0"]

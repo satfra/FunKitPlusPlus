@@ -1,0 +1,44 @@
+# The Wetterich flows of the gluon and quark two-point functions
+include = ["qcd.toml"]
+
+[output]
+dir = "out"
+formats = ["wl", "json"]
+
+[[equation]]
+name = "ZA"
+terms = "FDOp[A[x]] FDOp[A[y]] Wetterich"
+[equation.legs]
+x = { momentum = "p", Lorentz = "mu", colour = "a" }
+y = { momentum = "-p", Lorentz = "nu", colour = "b" }
+[[equation.contract]]
+name = "proj"
+projector = "AA"
+fields = ["A", "A"]
+on = ["y", "x"]
+elements = [1]
+[[equation.contract]]
+name = "colourFirst"
+vertex = "AAcolourFirst"
+fields = ["A", "A"]
+on = ["y", "x"]
+elements = [1]
+[[equation.contract]]
+name = "trace"
+expr = "delta[mu, nu] delta[a, b]"
+[[equation.contract]]
+name = "full"
+
+[[equation]]
+name = "Zq"
+terms = "FDOp[qb[u]] FDOp[q[v]] Wetterich"
+[equation.legs]
+u = { momentum = "k", Dirac = "i", colour = "x" }
+v = { momentum = "-k", Dirac = "j", colour = "y" }
+[[equation.contract]]
+name = "Zq"
+projector = "Qbq"
+fields = ["qb", "q"]
+on = ["v", "u"]
+elements = [2]
+prefactor = "1/sp[k, k]"

@@ -1,0 +1,5 @@
+# yukawa.toml with V, a correlation function the truncation does not restrict
+include = ["yukawa.toml"]
+
+[objects]
+correlators = ["V"]

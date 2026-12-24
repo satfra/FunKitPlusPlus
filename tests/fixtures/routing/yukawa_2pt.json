@@ -1,0 +1,13 @@
+{
+	"input":{
+		"equation":[{"name": "result", "terms": [[{"prefactor":1},{"type":"Propagator","legs":[["Phi",1],["Phi",2]]},{"type":"GammaN","legs":[["Phi",-2],["Psibar",-3],["Psi",-101]]},{"type":"Propagator","legs":[["Psi",4],["Psibar",3]]},{"type":"GammaN","legs":[["Phi",-5],["Psibar",-102],["Psi",-4]]},{"type":"Propagator","legs":[["Phi",5],["Phi",6]]},{"type":"Rdot","legs":[["Phi",-6],["Phi",-1]]}],[{"prefactor":1},{"type":"Propagator","legs":[["Psi",7],["Psibar",8]]},{"type":"GammaN","legs":[["Phi",-9],["Psibar",-8],["Psi",-101]]},{"type":"Propagator","legs":[["Phi",9],["Phi",10]]},{"type":"GammaN","legs":[["Phi",-10],["Psibar",-102],["Psi",-11]]},{"type":"Propagator","legs":[["Psi",11],["Psibar",12]]},{"type":"Rdot","legs":[["Psibar",-12],["Psi",-7]]}]]}],
+		"fields":{"commuting":[{"name":"Phi"}],"grassmann":[{"pair":["Psibar","Psi"],"indices":["a"]}]},
+		"objects":{"constant":["Rdot"]},
+		"truncation":{"GammaN":[["Phi"],["Psi","Psibar"],["Phi","Phi"],["Psi","Psibar","Phi"]],"Propagator":[["Phi","Phi"],["Psi","Psibar"]],"Rdot":[["Phi","Phi"],["Psi","Psibar"]]},
+		"run":{"truncate":false,"simplify":false}
+	},
+	"routed":[
+		{"names":["p1","l1"],"fermi":[true,false],"legs":[[[0,-1],[0,1]],[[0,-1],[-1,1],[1,0]],[[-1,1],[1,-1]],[[0,1],[-1,0],[1,-1]],[[0,-1],[0,1]],[[0,-1],[0,1]]]},
+		{"names":["p1","lf1"],"fermi":[true,true],"legs":[[[0,-1],[0,1]],[[-1,1],[0,-1],[1,0]],[[1,-1],[-1,1]],[[1,-1],[-1,0],[0,1]],[[0,-1],[0,1]],[[0,-1],[0,1]]]}
+	]
+}

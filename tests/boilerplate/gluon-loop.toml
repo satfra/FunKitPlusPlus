@@ -1,0 +1,34 @@
+# One diagram: the gluon loop of two three-gluon vertices, written out, and a contraction of each kind
+include = ["qcd.toml"]
+
+[output]
+dir = "out"
+formats = ["wl", "json"]
+
+[[equation]]
+name = "loop"
+terms = """
+  1/2 Propagator[A[a], A[b]] GammaN[A[-b], A[-c], A[-x]] Propagator[A[c], A[d]] GammaN[A[-d], A[-a], A[-y]]
+"""
+[equation.legs]
+x = { momentum = "p", Lorentz = "mu", colour = "a" }
+y = { momentum = "-p", Lorentz = "nu", colour = "b" }
+[[equation.contract]]
+name = "proj"
+projector = "AA"
+fields = ["A", "A"]
+on = ["y", "x"]
+elements = [1]
+[[equation.contract]]
+name = "elem"
+vertex = "AA"
+fields = ["A", "A"]
+on = ["x", "y"]
+elements = "all"
+gram = true
+[[equation.contract]]
+name = "trace"
+expr = "delta[mu, rho] delta[rho, nu] delta[a, b]"
+prefactor = "1/sp[p, p]"
+[[equation.contract]]
+name = "full"

@@ -1,0 +1,15 @@
+# A three-point function at finite temperature at the spatial symmetric point: three momenta with
+# spatial parts of length P that add up to zero, in the plane of axes 1 and 2. The spatial part of the loop momentum has length L, the
+# polar angle arccos(cos1) to axis 3 and the azimuth phi. Component 0 is the Matsubara frequency: omega1, ... for the
+# external momenta, the last one minus the sum of the others, and for the loop omegaL, which is bosonic (2 Pi n T); the
+# fermionic loop momentum lf1 has omegaL + Pi T.
+[frame.symmetricPoint3FT]
+loop = ["L", "cos1", "phi", "omegaL"]
+external = ["omega1", "omega2", "P"]
+parameters = ["T"]
+[frame.symmetricPoint3FT.momenta]
+p1  = ["omega1", "P", "0", "0"]
+p2  = ["omega2", "-P/2", "Sqrt[3]/2 P", "0"]
+p3  = "-p1 - p2"
+l1  = ["omegaL", "L Sqrt[1 - cos1^2] Cos[phi]", "L Sqrt[1 - cos1^2] Sin[phi]", "L cos1"]
+lf1 = ["omegaL + Pi T", "L Sqrt[1 - cos1^2] Cos[phi]", "L Sqrt[1 - cos1^2] Sin[phi]", "L cos1"]

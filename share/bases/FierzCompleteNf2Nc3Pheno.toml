@@ -1,0 +1,25 @@
+# Exported from TensorBases by scripts/export_tensorbases_toml.m; regenerate rather than edit.
+[basis.FierzCompleteNf2Nc3Pheno]
+description = "Fierz-complete, phenomenologically inspired basis for N_f=2, N_c=3"
+author = "FR Sattler"
+fields = ["qb", "q", "qb", "q"]
+groups = { color = { algebra = "SU", N = 3 }, flavor = { algebra = "SU", N = 2 } }
+heat_bath = true
+legs = [
+  { momentum = "p1", indices = ["d1", "A1", "F1"], types = ["Dirac", "fund(color)", "fund(flavor)"] },
+  { momentum = "p2", indices = ["d2", "A2", "F2"], types = ["Dirac", "fund(color)", "fund(flavor)"] },
+  { momentum = "p3", indices = ["d3", "A3", "F3"], types = ["Dirac", "fund(color)", "fund(flavor)"] },
+  { momentum = "p4", indices = ["d4", "A4", "F4"], types = ["Dirac", "fund(color)", "fund(flavor)"] },
+]
+elements = [
+  "(delta[d1, d2] delta[d3, d4] delta[color, A1, A2] delta[color, A3, A4] delta[flavor, F1, F2] delta[flavor, F3, F4])/(2 N[flavor]) - delta[color, A1, A2] delta[color, A3, A4] gamma5[d1, d2] gamma5[d3, d4] T[flavor, f, F1, F2] T[flavor, f, F3, F4]",
+  "-1/2 (delta[color, A1, A2] delta[color, A3, A4] delta[flavor, F1, F2] delta[flavor, F3, F4] gamma5[d1, d2] gamma5[d3, d4])/N[flavor] + delta[d1, d2] delta[d3, d4] delta[color, A1, A2] delta[color, A3, A4] T[flavor, f, F1, F2] T[flavor, f, F3, F4]",
+  "(eps[flavor, F1, F3] eps[flavor, F2, F4] eps[color, a1, A1, A3] eps[color, a1, A2, A4] (-(delta[d1, d2] delta[d3, d4]) - gamma[vi11, d1, d2] gamma[vi11, d3, d4] - gamma5[d1, d2] gamma5[d3, d4] - gamma[vi41, d1, di11] gamma[vi41, d3, di21] gamma5[di11, d2] gamma5[di21, d4] + (sigma[vi21, vi31, d1, d2] sigma[vi21, vi31, d3, d4])/2))/4",
+  "(delta[color, A1, A2] delta[color, A3, A4] delta[flavor, F1, F2] delta[flavor, F3, F4] gamma[0, d1, d2] gamma[0, d3, d4])/(2 N[flavor])",
+  "(delta[color, A1, A2] delta[color, A3, A4] delta[flavor, F1, F2] delta[flavor, F3, F4] (-(delta[i, 0] gamma[0, d1, d2]) + gamma[i, d1, d2]) (-(delta[i, 0] gamma[0, d3, d4]) + gamma[i, d3, d4]))/(2 N[flavor])",
+  "(delta[color, A1, A2] delta[color, A3, A4] delta[flavor, F1, F2] delta[flavor, F3, F4] (-(delta[i, 0] gamma[0, d1, d2]) + gamma[i, d1, d2]) (-(delta[i, 0] gamma[0, d3, d4]) + gamma[i, d3, d4]))/(2 N[flavor]) - (delta[color, A1, A2] delta[color, A3, A4] delta[flavor, F1, F2] delta[flavor, F3, F4] (-(delta[i, 0] gamma[0, d1, dc1]) + gamma[i, d1, dc1]) (-(delta[i, 0] gamma[0, d3, dc2]) + gamma[i, d3, dc2]) gamma5[dc1, d2] gamma5[dc2, d4])/(2 N[flavor])",
+  "(delta[color, A1, A2] delta[color, A3, A4] delta[flavor, F1, F2] delta[flavor, F3, F4] gamma[0, d1, d2] gamma[0, d3, d4])/(2 N[flavor]) + (delta[color, A1, A2] delta[color, A3, A4] delta[flavor, F1, F2] delta[flavor, F3, F4] gamma[0, d1, dc3] gamma[0, d3, dc4] gamma5[dc3, d2] gamma5[dc4, d4])/(2 N[flavor])",
+  "(delta[flavor, F1, F2] delta[flavor, F3, F4] gamma[0, d1, d2] gamma[0, d3, d4] T[color, a, A1, A2] T[color, a, A3, A4])/(2 N[flavor]) - (delta[flavor, F1, F2] delta[flavor, F3, F4] gamma[0, d1, dc5] gamma[0, d3, dc6] gamma5[dc5, d2] gamma5[dc6, d4] T[color, a, A1, A2] T[color, a, A3, A4])/(2 N[flavor])",
+  "(delta[flavor, F1, F2] delta[flavor, F3, F4] (-(delta[i, 0] gamma[0, d1, d2]) + gamma[i, d1, d2]) (-(delta[i, 0] gamma[0, d3, d4]) + gamma[i, d3, d4]) T[color, a, A1, A2] T[color, a, A3, A4])/(2 N[flavor]) + (delta[flavor, F1, F2] delta[flavor, F3, F4] (-(delta[i, 0] gamma[0, d1, dc7]) + gamma[i, d1, dc7]) (-(delta[i, 0] gamma[0, d3, dc8]) + gamma[i, d3, dc8]) gamma5[dc7, d2] gamma5[dc8, d4] T[color, a, A1, A2] T[color, a, A3, A4])/(2 N[flavor])",
+  "(delta[d1, d2] delta[d3, d4] delta[flavor, F1, F2] delta[flavor, F3, F4] T[color, a, A1, A2] T[color, a, A3, A4])/(2 N[flavor]) - (delta[flavor, F1, F2] delta[flavor, F3, F4] gamma5[d1, d2] gamma5[d3, d4] T[color, a, A1, A2] T[color, a, A3, A4])/(2 N[flavor]) - delta[d1, d2] delta[d3, d4] T[color, a, A1, A2] T[color, a, A3, A4] T[flavor, f, F1, F2] T[flavor, f, F3, F4] + gamma5[d1, d2] gamma5[d3, d4] T[color, a, A1, A2] T[color, a, A3, A4] T[flavor, f, F1, F2] T[flavor, f, F3, F4]",
+]

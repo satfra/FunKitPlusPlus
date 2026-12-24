@@ -1,0 +1,26 @@
+# Boilerplate: scalar theory (single commuting field phi).
+# Mirrors GetFunKitSetupScalar[] in FunKit tests/boilerplate/setups.m.
+#
+# The equation is the Wetterich flow RHS, 1/2 G^{ab} Rdot_{ba}.
+# Tests insert FDOp objects at the front of the term to take derivatives, e.g.
+#   { type = "FDOp", legs = [ [ "phi", 3 ] ] },
+
+[[equation]]
+name = "Wetterich"
+terms = "1/2 Propagator[phi[a], phi[b]] Rdot[phi[-a], phi[-b]]"
+
+[run]
+verbosity = 0
+
+[[fields.commuting]]
+name = "phi"
+
+[truncation]
+Rdot = [ [ "phi", "phi" ] ]
+Propagator = [ [ "phi", "phi" ] ]
+GammaN = [
+  [ "phi" ],
+  [ "phi", "phi" ],
+  [ "phi", "phi", "phi" ],
+  [ "phi", "phi", "phi", "phi" ],
+]

@@ -1,0 +1,24 @@
+# Boilerplate: fully file-driven scalar 2-point flow. The two legs x and y of
+# the FDOp derivative operators may be exchanged.
+
+[[equation]]
+name = "phi2"
+terms = "FDOp[phi[x]] FDOp[phi[y]] Wetterich"
+
+symmetries = [ { exchange = [ "x", "y" ] } ]
+
+[run]
+verbosity = 0
+
+[[fields.commuting]]
+name = "phi"
+
+[truncation]
+Rdot = [ [ "phi", "phi" ] ]
+Propagator = [ [ "phi", "phi" ] ]
+GammaN = [
+  [ "phi" ],
+  [ "phi", "phi" ],
+  [ "phi", "phi", "phi" ],
+  [ "phi", "phi", "phi", "phi" ],
+]

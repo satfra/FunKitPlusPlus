@@ -1,0 +1,13 @@
+{
+	"input":{
+		"equation":[{"name": "result", "terms": [[{"prefactor":1},{"type":"Propagator","legs":[["Phi",1],["Phi",2]]},{"type":"GammaN","legs":[["Phi",-101],["Phi",-3],["Phi",-2]]},{"type":"Propagator","legs":[["Phi",3],["Phi",4]]},{"type":"GammaN","legs":[["Phi",-102],["Phi",-5],["Phi",-4]]},{"type":"Propagator","legs":[["Phi",5],["Phi",6]]},{"type":"Rdot","legs":[["Phi",-6],["Phi",-1]]}],[{"prefactor":"-1\/2"},{"type":"Propagator","legs":[["Phi",7],["Phi",8]]},{"type":"GammaN","legs":[["Phi",-102],["Phi",-101],["Phi",-9],["Phi",-8]]},{"type":"Propagator","legs":[["Phi",9],["Phi",10]]},{"type":"Rdot","legs":[["Phi",-10],["Phi",-7]]}]]}],
+		"fields":{"commuting":[{"name":"Phi"}]},
+		"objects":{"constant":["Rdot","S"]},
+		"truncation":{"GammaN":[["Phi"],["Phi","Phi"],["Phi","Phi","Phi"],["Phi","Phi","Phi","Phi"]],"Propagator":[["Phi","Phi"]],"Rdot":[["Phi","Phi"]],"S":[["Phi","Phi"],["Phi","Phi","Phi"],["Phi","Phi","Phi","Phi"]]},
+		"run":{"truncate":false,"simplify":false}
+	},
+	"routed":[
+		{"names":["p1","l1"],"fermi":[false,false],"legs":[[[0,-1],[0,1]],[[1,0],[-1,1],[0,-1]],[[1,-1],[-1,1]],[[-1,0],[0,1],[1,-1]],[[0,-1],[0,1]],[[0,-1],[0,1]]]},
+		{"names":["p1","l1"],"fermi":[false,false],"legs":[[[0,1],[0,-1]],[[-1,0],[1,0],[0,-1],[0,1]],[[0,1],[0,-1]],[[0,1],[0,-1]]]}
+	]
+}

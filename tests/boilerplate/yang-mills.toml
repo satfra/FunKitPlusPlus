@@ -1,0 +1,34 @@
+# Boilerplate: Yang-Mills theory (gluon A with Lorentz index "v" and color
+# index "col"; Grassmann ghost pair cb/c with color index "col").
+# Mirrors GetFunKitSetupYangMills[] in FunKit tests/boilerplate/setups.m.
+#
+# The equation is the Wetterich flow RHS, 1/2 G^{ab} Rdot_{ba}, with the
+# trace legs running over the full field space (AnyField).
+# NOTE: the Grassmann pair is meant as (antifield, field) = (cb, c);
+# see the parser note on table iteration order.
+
+[[equation]]
+name = "Wetterich"
+terms = "Wetterich"
+
+[run]
+verbosity = 0
+
+[[fields.commuting]]
+name = "A"
+indices = [ "v", "col" ]
+
+[[fields.grassmann]]
+pair = [ "cb", "c" ]
+indices = [ "col" ]
+
+[truncation]
+Rdot = [ [ "A", "A" ], [ "cb", "c" ] ]
+Propagator = [ [ "A", "A" ], [ "cb", "c" ] ]
+GammaN = [
+  [ "A", "A" ],
+  [ "cb", "c" ],
+  [ "A", "A", "A" ],
+  [ "A", "A", "A", "A" ],
+  [ "A", "cb", "c" ],
+]

@@ -1,0 +1,14 @@
+# Exported from TensorBases by scripts/export_tensorbases_toml.m; regenerate rather than edit.
+[basis.cbc]
+description = "Ghost propagator basis"
+author = "FR Sattler"
+fields = ["cb", "c"]
+groups = { color = "SU" }
+legs = [
+  { momentum = "p1", indices = ["c1"], types = ["adj(color)"] },
+  { momentum = "p2", indices = ["c2"], types = ["adj(color)"] },
+]
+momentum_conservation = { p2 = "-p1" }
+elements = [
+  "delta[color, c1, c2]",
+]

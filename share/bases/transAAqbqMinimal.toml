@@ -1,0 +1,17 @@
+# Exported from TensorBases by scripts/export_tensorbases_toml.m; regenerate rather than edit.
+[basis.transAAqbqMinimal]
+description = "Transversal two-quark-two-gluon vertex basis with two elements. This is the O(qbarA^2q) operator of arXiv:1411.7978 (B11) split into its T_μν part (element 1) and its T_μνρ part (element 2), with the identification r->p_1, p->p_3, q->p_4."
+author = "FR Sattler"
+fields = ["A", "A", "qb", "q"]
+groups = { color = "SU", flavor = "SU" }
+legs = [
+  { momentum = "p1", indices = ["mu", "a1"], types = ["Lorentz", "adj(color)"] },
+  { momentum = "p2", indices = ["nu", "a2"], types = ["Lorentz", "adj(color)"] },
+  { momentum = "p3", indices = ["d3", "A3", "F3"], types = ["Dirac", "fund(color)", "fund(flavor)"] },
+  { momentum = "p4", indices = ["d4", "A4", "F4"], types = ["Dirac", "fund(color)", "fund(flavor)"] },
+]
+momentum_conservation = { p2 = "-p1 - p3 - p4" }
+elements = [
+  "delta[flavor, F3, F4] (delta[d3, d4] delta[mu, nu] - gamma[mu, dint1, d4] gamma[nu, d3, dint1] + gamma[mu, d3, dint1] gamma[nu, dint1, d4]) T[color, a1, A3, Aint] T[color, a2, Aint, A4]",
+  "delta[flavor, F3, F4] T[color, a1, A3, Aint] T[color, a2, Aint, A4] (I (gamma[nu, dint2, d4] (gamma[mu, dint3, dint2] gamma[rho, d3, dint3] - gamma[mu, d3, dint3] gamma[rho, dint3, dint2]) + gamma[nu, d3, dint2] (gamma[mu, dint4, d4] gamma[rho, dint2, dint4] - gamma[mu, dint2, dint4] gamma[rho, dint4, d4])) vec[-p3, rho] + I (gamma[mu, d3, dint8] (gamma[nu, dint8, dint10] gamma[rho, dint10, d4] - gamma[nu, dint10, d4] gamma[rho, dint8, dint10]) + gamma[mu, dint8, d4] (-(gamma[nu, dint9, dint8] gamma[rho, d3, dint9]) + gamma[nu, d3, dint9] gamma[rho, dint9, dint8])) vec[p4, rho] + I ((gamma[mu, dint7, d4] gamma[nu, dint5, dint7] - gamma[mu, dint5, dint7] gamma[nu, dint7, d4]) gamma[rho, d3, dint5] + (gamma[mu, dint6, dint5] gamma[nu, d3, dint6] - gamma[mu, d3, dint6] gamma[nu, dint6, dint5]) gamma[rho, dint5, d4]) vec[p1 + p4, rho])",
+]

@@ -1,0 +1,88 @@
+# Gluons and quarks with small bases and a rule for every truncated object. AA and AAA are vertex bases: their
+# elements are written as the vertices.
+[groups.colour]
+algebra = "SU"
+N = "Nc"
+[symbols]
+parameters = ["g"]
+functions = ["ZA[p]", "ZA3[p]", "RA[p2]", "Zq[p]", "Mq[p]", "Rq[p2]"]
+[[fields.commuting]]
+name = "A"
+indices = ["Lorentz", "adj(colour)"]
+[[fields.grassmann]]
+pair = ["qb", "q"]
+indices = ["Dirac", "fund(colour)"]
+[truncation]
+GammaN = [["A", "A", "A"], ["A", "qb", "q"]]
+Propagator = [["A", "A"], ["qb", "q"]]
+Rdot = [["A", "A"], ["qb", "q"]]
+
+[basis.AA]
+groups = { color = "SU" }
+legs = [{ momentum = "p1", indices = ["mu", "a1"], types = ["Lorentz", "adj(color)"] },
+        { momentum = "p2", indices = ["nu", "a2"], types = ["Lorentz", "adj(color)"] }]
+momentum_conservation = { p2 = "-p1" }
+vertex_basis = true
+elements = ["transProj[p1, mu, nu] delta[a1, a2]"]
+
+# AA with each leg's colour index first
+[basis.AAcolourFirst]
+groups = { color = "SU" }
+legs = [{ momentum = "p1", indices = ["a1", "mu"], types = ["adj(color)", "Lorentz"] },
+        { momentum = "p2", indices = ["a2", "nu"], types = ["adj(color)", "Lorentz"] }]
+momentum_conservation = { p2 = "-p1" }
+elements = ["transProj[p1, mu, nu] delta[a1, a2]"]
+
+[basis.AAA]
+groups = { color = "SU" }
+legs = [{ momentum = "p1", indices = ["mu", "a1"], types = ["Lorentz", "adj(color)"] },
+        { momentum = "p2", indices = ["nu", "a2"], types = ["Lorentz", "adj(color)"] },
+        { momentum = "p3", indices = ["rho", "a3"], types = ["Lorentz", "adj(color)"] }]
+vertex_basis = true
+elements = ["f[a1, a2, a3] delta[mu, nu] vec[p1, rho]"]
+
+[basis.Qbq]
+groups = { color = "SU" }
+legs = [{ momentum = "p1", indices = ["d1", "A1"], types = ["Dirac", "fund(color)"] },
+        { momentum = "p2", indices = ["d2", "A2"], types = ["Dirac", "fund(color)"] }]
+momentum_conservation = { p2 = "-p1" }
+names = ["mass", "kinetic"]
+elements = ["delta[d1, d2] delta[A1, A2]", "I slash[p1, d1, d2] delta[A1, A2]"]
+
+[basis.AQbq]
+groups = { color = "SU" }
+legs = [{ momentum = "p1", indices = ["mu", "a1"], types = ["Lorentz", "adj(color)"] },
+        { momentum = "p2", indices = ["d2", "A2"], types = ["Dirac", "fund(color)"] },
+        { momentum = "p3", indices = ["d3", "A3"], types = ["Dirac", "fund(color)"] }]
+elements = ["T[a1, A2, A3] gamma[mu, d2, d3]"]
+
+[[rule]]
+object = "Propagator"
+fields = ["A", "A"]
+basis = "AA"
+inverse_dressings = { 1 = "ZA[pabs[p1]] sp[p1, p1]" }
+[[rule]]
+object = "GammaN"
+fields = ["A", "A", "A"]
+basis = "AAA"
+dressings = { 1 = "ZA3[pabs[p1]]" }
+[[rule]]
+object = "Rdot"
+fields = ["A", "A"]
+basis = "AA"
+dressings = { 1 = "RA[sp[p1, p1]]" }
+[[rule]]
+object = "GammaN"
+fields = ["A", "qb", "q"]
+basis = "AQbq"
+dressings = { 1 = "g" }
+[[rule]]
+object = "Propagator"
+fields = ["qb", "q"]
+basis = "Qbq"
+inverse_dressings = { mass = "Mq[pabs[p1]]", kinetic = "Zq[pabs[p1]]" }
+[[rule]]
+object = "Rdot"
+fields = ["qb", "q"]
+basis = "Qbq"
+dressings = { kinetic = "Rq[sp[p1, p1]]" }

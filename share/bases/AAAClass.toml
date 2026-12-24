@@ -1,0 +1,16 @@
+# Exported from TensorBases by scripts/export_tensorbases_toml.m; regenerate rather than edit.
+[basis.AAAClass]
+description = "Three-gluon vertex basis"
+author = "FR Sattler"
+fields = ["A", "A", "A"]
+groups = { color = "SU" }
+legs = [
+  { momentum = "p1", indices = ["mu", "a1"], types = ["Lorentz", "adj(color)"] },
+  { momentum = "p2", indices = ["nu", "a2"], types = ["Lorentz", "adj(color)"] },
+  { momentum = "p3", indices = ["rho", "a3"], types = ["Lorentz", "adj(color)"] },
+]
+momentum_conservation = { p3 = "-p1 - p2" }
+vertex_basis = true
+elements = [
+  "I f[color, a1, a2, a3] (delta[mu, nu] (-vec[p1, rho] + vec[p2, rho]) + delta[nu, rho] (-vec[p2, mu] + vec[p3, mu]) + delta[mu, rho] (vec[p1, nu] - vec[p3, nu]))",
+]

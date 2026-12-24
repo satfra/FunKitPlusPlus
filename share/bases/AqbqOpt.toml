@@ -1,0 +1,26 @@
+# Exported from TensorBases by scripts/export_tensorbases_toml.m; regenerate rather than edit.
+[basis.AqbqOpt]
+description = "Quark-gluon vertex basis"
+author = "FR Sattler"
+fields = ["A", "qb", "q"]
+groups = { color = "SU", flavor = "SU" }
+legs = [
+  { momentum = "p1", indices = ["mu", "a1"], types = ["Lorentz", "adj(color)"] },
+  { momentum = "p2", indices = ["d2", "A2", "F2"], types = ["Dirac", "fund(color)", "fund(flavor)"] },
+  { momentum = "p3", indices = ["d3", "A3", "F3"], types = ["Dirac", "fund(color)", "fund(flavor)"] },
+]
+momentum_conservation = { p1 = "-p2 - p3" }
+elements = [
+  "I delta[flavor, F2, F3] gamma[nu, d2, d3] T[color, a1, A2, A3] transProj[p1, mu, nu]",
+  "(Sqrt[6] delta[d2, d3] delta[flavor, F2, F3] T[color, a1, A2, A3] transProj[p1, mu, nu] (vec[p2, nu] - vec[p3, nu]))/(Sqrt[sp[p1, p1] + sp[p2, p2] + sp[p3, p3]] Sqrt[(sp[p2, p3]^2 - sp[p2, p2] sp[p3, p3])/(sp[p2, p2] + sp[p2, p3] + sp[p3, p3])^2] Sqrt[(3 sp[p1, p1] + sp[-p2 + p3, -p2 + p3])/sp[p1, p1]])",
+  "(Sqrt[6] delta[flavor, F2, F3] T[color, a1, A2, A3] (((-I) sigma[mu, rho3, d2, d3] (sp[p1, p2] - sp[p1, p3]) vec[p1, rho3])/sp[p1, p1] + I sigma[nu, rho, d2, d3] transProj[p1, mu, nu] (vec[p2, rho] - vec[p3, rho])))/(Sqrt[sp[p1, p1] + sp[p2, p2] + sp[p3, p3]] Sqrt[(sp[p2, p3]^2 - sp[p2, p2] sp[p3, p3])/(sp[p2, p2] + sp[p2, p3] + sp[p3, p3])^2] Sqrt[(3 sp[p1, p1] + sp[-p2 + p3, -p2 + p3])/sp[p1, p1]])",
+  "(I delta[flavor, F2, F3] sigma[mu, rho, d2, d3] Sqrt[(3 sp[p1, p1] + sp[-p2 + p3, -p2 + p3])/sp[p1, p1]] T[color, a1, A2, A3] vec[p1, rho])/(Sqrt[2] Sqrt[sp[p1, p1] + sp[p2, p2] + sp[p3, p3]])",
+  "(I Sqrt[3] delta[flavor, F2, F3] slash[p1, d2, d3] T[color, a1, A2, A3] transProj[p1, mu, nu] (vec[p2, nu] - vec[p3, nu]))/((sp[p1, p1] + sp[p2, p2] + sp[p3, p3]) Sqrt[(sp[p2, p3]^2 - sp[p2, p2] sp[p3, p3])/(sp[p2, p2] + sp[p2, p3] + sp[p3, p3])^2])",
+  "(6 delta[flavor, F2, F3] sp[p1, p1] (sp[p2, p2] + sp[p2, p3] + sp[p3, p3])^2 T[color, a1, A2, A3] transProj[p1, mu, rho] ((((-4 I)/3) gamma[rho, d2, d3] (sp[p2, p3]^2 - sp[p2, p2] sp[p3, p3]))/sp[p1, p1] - I slash[p2 - p3, d2, d3] (vec[p2, rho] - vec[p3, rho]) - (I slash[p1, d2, d3] sp[p1, -p2 + p3] (vec[p2, rho] - vec[p3, rho]))/sp[p1, p1]))/((sp[p1, p1] + sp[p2, p2] + sp[p3, p3]) (sp[p2, p3]^2 - sp[p2, p2] sp[p3, p3]) (3 sp[p1, p1] + sp[-p2 + p3, -p2 + p3]))",
+  "(delta[flavor, F2, F3] (gamma[mu, dint, d3] sigma[alpha, beta, d2, dint] + gamma[alpha, dint, d3] sigma[beta, mu, d2, dint] + gamma[beta, dint, d3] sigma[mu, alpha, d2, dint]) T[color, a1, A2, A3] (vec[p1, alpha] + vec[p2, alpha]) (vec[p1, beta] - vec[p2, beta]))/(Sqrt[3] (sp[p1, p1] + sp[p2, p2] + sp[p3, p3]) Sqrt[(sp[p2, p3]^2 - sp[p2, p2] sp[p3, p3])/(sp[p2, p2] + sp[p2, p3] + sp[p3, p3])^2])",
+  "(3 Sqrt[2] delta[flavor, F2, F3] (sp[p2, p2] + sp[p2, p3] + sp[p3, p3])^2 T[color, a1, A2, A3] ((((2 I)/3) sigma[mu, rho3, d2, d3] (sp[p2, p3]^2 - sp[p2, p2] sp[p3, p3]) vec[p1, rho3])/sp[p1, p1] + ((-(slash[p2, md1, d3] slash[p3, d2, md1]) + slash[p2, d2, md1] slash[p3, md1, d3]) transProj[p1, mu, rho] (vec[p2, rho] - vec[p3, rho]))/2))/((sp[p1, p1] + sp[p2, p2] + sp[p3, p3])^(3/2) (sp[p2, p3]^2 - sp[p2, p2] sp[p3, p3]) Sqrt[(3 sp[p1, p1] + sp[-p2 + p3, -p2 + p3])/sp[p1, p1]])",
+  "I delta[flavor, F2, F3] gamma[rho, d2, d3] longProj[p1, mu, rho] T[color, a1, A2, A3]",
+  "(Sqrt[3] delta[d2, d3] delta[flavor, F2, F3] longProj[p1, mu, rho] T[color, a1, A2, A3] (vec[p2, rho] - vec[p3, rho]))/Sqrt[sp[p1, p1] + sp[p2, p2] + sp[p3, p3]]",
+  "((-I) Sqrt[3] delta[flavor, F2, F3] longProj[p1, mu, rho] slash[p2 - p3, d2, d3] T[color, a1, A2, A3] (vec[p2, rho] - vec[p3, rho]))/Sqrt[sp[p1, p1] + sp[p2, p2] + sp[p3, p3]]",
+  "(Sqrt[3] delta[flavor, F2, F3] longProj[p1, mu, rho] (-(slash[p2, md1, d3] slash[p3, d2, md1]) + slash[p2, d2, md1] slash[p3, md1, d3]) T[color, a1, A2, A3] (vec[p2, rho] - vec[p3, rho]))/(2 Sqrt[sp[p1, p1] + sp[p2, p2] + sp[p3, p3]])",
+]

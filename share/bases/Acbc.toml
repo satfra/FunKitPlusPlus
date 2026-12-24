@@ -1,0 +1,16 @@
+# Exported from TensorBases by scripts/export_tensorbases_toml.m; regenerate rather than edit.
+[basis.Acbc]
+description = "Ghost-gluon vertex basis"
+author = "FR Sattler"
+fields = ["A", "cb", "c"]
+groups = { color = "SU" }
+legs = [
+  { momentum = "p1", indices = ["mu", "a1"], types = ["Lorentz", "adj(color)"] },
+  { momentum = "p2", indices = ["a2"], types = ["adj(color)"] },
+  { momentum = "p3", indices = ["a3"], types = ["adj(color)"] },
+]
+momentum_conservation = { p3 = "-p1 - p2" }
+elements = [
+  "I f[color, a1, a2, a3] transProj[p1, mu, nu] vec[p2, nu]",
+  "I f[color, a1, a2, a3] vec[p1, mu]",
+]

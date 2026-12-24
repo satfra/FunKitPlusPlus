@@ -1,0 +1,17 @@
+# Exported from TensorBases by scripts/export_tensorbases_toml.m; regenerate rather than edit.
+[basis.AAAAClassTrans]
+description = "Four-gluon vertex basis"
+author = "FR Sattler"
+fields = ["A", "A", "A", "A"]
+groups = { color = "SU" }
+legs = [
+  { momentum = "p1", indices = ["mu", "a1"], types = ["Lorentz", "adj(color)"] },
+  { momentum = "p2", indices = ["nu", "a2"], types = ["Lorentz", "adj(color)"] },
+  { momentum = "p3", indices = ["rho", "a3"], types = ["Lorentz", "adj(color)"] },
+  { momentum = "p4", indices = ["sig", "a4"], types = ["Lorentz", "adj(color)"] },
+]
+momentum_conservation = { p4 = "-p1 - p2 - p3" }
+vertex_basis = true
+elements = [
+  "((-(delta[v1, v4] delta[v2, v3]) + delta[v1, v3] delta[v2, v4]) f[color, i1, a1, a2] f[color, i1, a3, a4] + (-(delta[v1, v4] delta[v2, v3]) + delta[v1, v2] delta[v3, v4]) f[color, i2, a1, a3] f[color, i2, a2, a4] + (-(delta[v1, v3] delta[v2, v4]) + delta[v1, v2] delta[v3, v4]) f[color, i3, a1, a4] f[color, i3, a2, a3]) transProj[p1, mu, v1] transProj[p2, nu, v2] transProj[p3, rho, v3] transProj[p4, sig, v4]",
+]

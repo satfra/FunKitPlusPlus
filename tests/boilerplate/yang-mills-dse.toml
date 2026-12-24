@@ -1,0 +1,22 @@
+[[equation]]
+name = "A2"
+terms = "FDOp[A[x]] DSE[A[y]]"
+
+[run]
+verbosity = 0
+truncate = true
+simplify = true
+
+[[fields.commuting]]
+name = "A"
+indices = [ "v", "col" ]
+
+[[fields.grassmann]]
+pair = [ "cb", "c" ]
+indices = [ "col" ]
+
+[truncation]
+GammaN = [ [ "A", "A" ], [ "A", "A", "A" ], [ "A", "A", "A", "A" ], [ "A", "cb", "c" ], [ "cb", "c" ] ]
+Propagator = [ [ "A", "A" ], [ "cb", "c" ] ]
+Rdot = [ [ "A", "A" ], [ "cb", "c" ] ]
+S = [ [ "A", "A" ], [ "A", "A", "A" ], [ "A", "A", "A", "A" ], [ "cb", "c" ], [ "cb", "c", "A" ] ]

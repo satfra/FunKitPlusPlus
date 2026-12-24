@@ -1,0 +1,219 @@
+# QCD with ghosts: the cpplib input of the milestone check against WL (scripts/validate_cpp_flow.m).
+# scripts/validation/qcd.wl holds the same theory, rules, dressings and contractions as a FunKit user writes them;
+# the check runs both and compares. The bases are the shipped ones, which TensorBases knows by the same names.
+#
+# Dressings: a vertex dressing that depends on one leg's momentum (ZA3, ZAcbc, ZAqbq1) checks that both sides
+# pass the same leg; the ghost-gluon vertex is given by an expression in non-canonical field order, which checks
+# expression rules and the Grassmann sign of matching an object to such a rule.
+
+[groups.colour]
+algebra = "SU"
+N = "Nc"
+[groups.flavour]
+algebra = "SU"
+N = "Nf"
+
+[symbols]
+functions = [
+  "ZA[p]", "Zc[p]", "Zq[p]", "Mq[p]", "ZA3[p]", "ZA4[p]", "ZAcbc[p]", "ZAqbq1[p]",
+  "RA[p2]", "Rc[p2]", "Rq[p2]", "RAdot[p2]", "Rcdot[p2]", "Rqdot[p2]",
+]
+
+[[fields.commuting]]
+name = "A"
+indices = ["Lorentz", "adj(colour)"]
+[[fields.grassmann]]
+pair = ["cb", "c"]
+indices = ["adj(colour)"]
+statistics = "Bose"
+[[fields.grassmann]]
+pair = ["qb", "q"]
+indices = ["Dirac", "fund(colour)", "fund(flavour)"]
+
+[truncation]
+GammaN = "rules"
+Propagator = "rules"
+Rdot = "rules"
+
+[basis_groups] # of the bases = of this theory
+color = "colour"
+flavor = "flavour"
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Rules
+
+[[rule]]
+object = "Propagator"
+fields = ["A", "A"]
+basis = "AA"
+inverse_dressings = { 1 = "sp[p1, p1] (ZA[pabs[p1]] + RA[sp[p1, p1]])" }
+[[rule]]
+object = "Propagator"
+fields = ["cb", "c"]
+basis = "cbc"
+inverse_dressings = { 1 = "sp[p1, p1] (Zc[pabs[p1]] + Rc[sp[p1, p1]])" }
+[[rule]]
+object = "Propagator"
+fields = ["qb", "q"]
+basis = "qbq"
+inverse_dressings = { kinetic = "Zq[pabs[p1]] + Rq[sp[p1, p1]]", mass = "Mq[pabs[p1]]" }
+
+[[rule]]
+object = "Rdot"
+fields = ["A", "A"]
+basis = "AA"
+dressings = { 1 = "sp[p1, p1] RAdot[sp[p1, p1]]" }
+[[rule]]
+object = "Rdot"
+fields = ["cb", "c"]
+basis = "cbc"
+dressings = { 1 = "sp[p1, p1] Rcdot[sp[p1, p1]]" }
+[[rule]]
+object = "Rdot"
+fields = ["qb", "q"]
+basis = "qbq"
+dressings = { kinetic = "Rqdot[sp[p1, p1]]" }
+
+[[rule]]
+object = "GammaN"
+fields = ["A", "A", "A"]
+basis = "AAAClass"
+dressings = { 1 = "ZA3[pabs[p1]]" }
+[[rule]]
+object = "GammaN"
+fields = ["A", "A", "A", "A"]
+basis = "AAAAClass"
+dressings = { 1 = "ZA4[symPoint[p1, p2, p3, p4]]" }
+[[rule]]
+object = "GammaN"
+fields = ["A", "qb", "q"]
+basis = "AqbqSimple"
+dressings = { 1 = "ZAqbq1[pabs[p2]]" }
+
+# Element 1 of Acbc, I f[a1, a2, a3] transProj[p1, mu, nu] vec[p2, nu] on the legs (A, cb, c), with the legs in the
+# order (c, A, cb). Reordering the derivatives (c, A, cb) -> (A, cb, c) moves c past cb: a minus sign.
+[[rule]]
+object = "GammaN"
+fields = ["c", "A", "cb"]
+legs = [{ momentum = "p1", colour = "x1" },
+        { momentum = "p2", Lorentz = "mu", colour = "x2" },
+        { momentum = "p3", colour = "x3" }]
+expr = "-I ZAcbc[pabs[p2]] f[colour, x2, x3, x1] transProj[p2, mu, nu] vec[p3, nu]"
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Flows: the Wetterich equation, 1/2 G Rdot, differentiated. A basis leg sits on the leg of its field's partner.
+
+# The kernels' numbers are compared at random momenta, which do not use the frame.
+[frame.validation]
+loop = ["L", "cos1", "cos2"]
+external = ["P", "R", "cosR"]
+[frame.validation.momenta]
+p   = ["P", "0", "0", "0"]
+r   = ["R cosR", "R Sqrt[1 - cosR^2]", "0", "0"]
+l1  = ["L cos1", "L Sqrt[1 - cos1^2] cos2", "L Sqrt[1 - cos1^2] Sqrt[1 - cos2^2]", "0"]
+
+[output]
+dir = "out"
+formats = ["wl"]
+
+[kernel_defaults]
+backend = "form"
+frame = "validation"
+values = { Nc = 3, Nf = 2 }
+arguments = ["ZA", "Zc", "Zq", "Mq", "ZA3", "ZA4", "ZAcbc", "ZAqbq1", "RA", "Rc", "Rq", "RAdot", "Rcdot", "Rqdot"]
+
+[[equation]]
+name = "ZA"
+terms = "FDOp[A[x]] FDOp[A[y]] Wetterich"
+[equation.legs]
+x = { momentum = "p", Lorentz = "mu", colour = "a" }
+y = { momentum = "-p", Lorentz = "nu", colour = "b" }
+[[equation.contract]]
+name = "proj"
+projector = "AA"
+fields = ["A", "A"]
+on = ["y", "x"]
+elements = [1]
+[[equation.contract]]
+name = "elem"
+vertex = "AA"
+fields = ["A", "A"]
+on = ["x", "y"]
+elements = [1]
+[[equation.contract]]
+name = "trace"
+expr = "delta[mu, nu] delta[a, b]"
+prefactor = "1/sp[p, p]"
+[[equation.contract]]
+name = "full"
+[[equation.kernel]]
+name = "ZA"
+contracts = ["proj", "elem", "trace"]
+
+[[equation]]
+name = "Zc"
+terms = "FDOp[cb[x]] FDOp[c[y]] Wetterich"
+[equation.legs]
+x = { momentum = "p", colour = "a" }
+y = { momentum = "-p", colour = "b" }
+[[equation.contract]]
+name = "proj"
+projector = "cbc"
+fields = ["cb", "c"]
+on = ["y", "x"]
+elements = [1]
+prefactor = "1/sp[p, p]"
+[[equation.kernel]]
+name = "Zc"
+contracts = ["proj"]
+
+[[equation]]
+name = "Zq"
+terms = "FDOp[qb[u]] FDOp[q[v]] Wetterich"
+[equation.legs]
+u = { momentum = "p", Dirac = "i", colour = "x", flavour = "s" }
+v = { momentum = "-p", Dirac = "j", colour = "y", flavour = "t" }
+[[equation.contract]]
+name = "proj"
+projector = "qbq"
+fields = ["qb", "q"]
+on = ["v", "u"]
+elements = ["kinetic", "mass"]
+[[equation.kernel]]
+name = "Zq"
+contracts = ["proj"]
+
+[[equation]]
+name = "ZAqbq"
+terms = "FDOp[A[u]] FDOp[qb[v]] FDOp[q[w]] Wetterich"
+[equation.legs]
+u = { momentum = "p", Lorentz = "mu", colour = "a" }
+v = { momentum = "r", Dirac = "i", colour = "x", flavour = "s" }
+w = { momentum = "-p - r", Dirac = "j", colour = "y", flavour = "t" }
+[[equation.contract]]
+name = "proj"
+projector = "AqbqSimple"
+fields = ["A", "qb", "q"]
+on = ["u", "w", "v"]
+elements = [1]
+keep = [1]
+[[equation.kernel]]
+name = "ZAqbq"
+contracts = ["proj"]
+
+[[equation]]
+name = "ZAcbc"
+terms = "FDOp[A[x]] FDOp[cb[y]] FDOp[c[z]] Wetterich"
+[equation.legs]
+x = { momentum = "p", Lorentz = "mu", colour = "a" }
+y = { momentum = "r", colour = "b" }
+z = { momentum = "-p - r", colour = "e" }
+[[equation.contract]]
+name = "proj"
+projector = "Acbc"
+fields = ["A", "cb", "c"]
+on = ["x", "z", "y"]
+elements = [1]
+[[equation.kernel]]
+name = "ZAcbc"
+contracts = ["proj"]

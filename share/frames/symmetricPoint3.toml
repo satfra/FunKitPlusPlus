@@ -1,0 +1,10 @@
+# A three-point function in vacuum at the symmetric point: |p1| = |p2| = |p3| = P, p1 + p2 + p3 = 0. The loop momentum
+# has |l1| = L and the angle arccos(cos1) to p1; cos2 turns it out of the plane of the external momenta.
+[frame.symmetricPoint3]
+loop = ["L", "cos1", "cos2"]
+external = ["P"]
+[frame.symmetricPoint3.momenta]
+p1 = ["P", "0", "0", "0"]
+p2 = ["-P/2", "Sqrt[3]/2 P", "0", "0"]
+p3 = "-p1 - p2"
+l1 = ["L cos1", "L Sqrt[1 - cos1^2] cos2", "L Sqrt[1 - cos1^2] Sqrt[1 - cos2^2]", "0"]

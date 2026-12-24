@@ -1,0 +1,17 @@
+# A four-point function in vacuum at the symmetric point: four momenta of length P that add up to zero, a tetrahedron in
+# the components 0 to 2. The loop momentum has |l1| = L and the angle arccos(cos1) to axis 3, which is orthogonal to all
+# of them; its part in their space has the angle arccos(cos2) to p1 and turns around p1 with phi.
+[frame.symmetricPoint4]
+loop = ["L", "cos1", "cos2", "phi"]
+external = ["P"]
+[frame.symmetricPoint4.momenta]
+p1 = ["P/Sqrt[3]", "P/Sqrt[3]", "P/Sqrt[3]", "0"]
+p2 = ["P/Sqrt[3]", "-P/Sqrt[3]", "-P/Sqrt[3]", "0"]
+p3 = ["-P/Sqrt[3]", "P/Sqrt[3]", "-P/Sqrt[3]", "0"]
+p4 = "-p1 - p2 - p3"
+l1 = [
+  "L Sqrt[1 - cos1^2] (cos2/Sqrt[3] + Sqrt[1 - cos2^2] 2 Cos[phi]/Sqrt[6])",
+  "L Sqrt[1 - cos1^2] (cos2/Sqrt[3] + Sqrt[1 - cos2^2] (Sin[phi]/Sqrt[2] - Cos[phi]/Sqrt[6]))",
+  "L Sqrt[1 - cos1^2] (cos2/Sqrt[3] - Sqrt[1 - cos2^2] (Sin[phi]/Sqrt[2] + Cos[phi]/Sqrt[6]))",
+  "L cos1",
+]

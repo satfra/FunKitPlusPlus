@@ -1,0 +1,20 @@
+# A quark equation differentiated as (q, qb). Projected with Qbq, whose vertices have the legs (qb, q), it gives minus
+# the equation for the dressings, and funkit warns.
+include = ["qcd.toml"]
+
+[output]
+dir = "out"
+formats = ["json"]
+
+[[equation]]
+name = "ZqReversed"
+terms = "FDOp[q[u]] FDOp[qb[v]] Wetterich"
+[equation.legs]
+u = { momentum = "k", Dirac = "i", colour = "x" }
+v = { momentum = "-k", Dirac = "j", colour = "y" }
+[[equation.contract]]
+name = "Zq"
+projector = "Qbq"
+fields = ["qb", "q"]
+on = ["u", "v"]
+elements = [2]

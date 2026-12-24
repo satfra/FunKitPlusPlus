@@ -1,0 +1,49 @@
+# The flow of the mass in a phi^4 theory, a tadpole, for a kernel that a run adds.
+
+[[equation]]
+name = "mass"
+terms = "FDOp[phi[x]] FDOp[phi[y]] Wetterich"
+[equation.legs]
+x = { momentum = "p" }
+y = { momentum = "-p" }
+[[equation.contract]]
+name = "one"
+expr = "1"
+
+[kernel_defaults]
+backend = "form"
+frame = "propagator"
+arguments = [
+  { names = ["k", "m2"], type = "double" },
+  { names = ["lambda"], type = "MomentumInterpolator<double>" },
+]
+
+[symbols]
+parameters = ["k", "m2"]
+functions = ["lambda[p]"]
+
+[[fields.commuting]]
+name = "phi"
+
+[truncation]
+Propagator = "rules"
+GammaN = "rules"
+Rdot = "rules"
+
+[[rule]]
+object = "Propagator"
+fields = ["phi", "phi"]
+legs = [{ momentum = "p1" }, { momentum = "p2" }]
+expr = "1/(sp[p1, p1] + RB[k^2, sp[p1, p1]] + m2)"
+
+[[rule]]
+object = "GammaN"
+fields = ["phi", "phi", "phi", "phi"]
+legs = [{ momentum = "p1" }, { momentum = "p2" }, { momentum = "p3" }, { momentum = "p4" }]
+expr = "lambda[pabs[p1]]"
+
+[[rule]]
+object = "Rdot"
+fields = ["phi", "phi"]
+legs = [{ momentum = "p1" }, { momentum = "p2" }]
+expr = "RBdot[k^2, sp[p1, p1]]"

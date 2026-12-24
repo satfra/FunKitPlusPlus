@@ -1,0 +1,13 @@
+{
+	"input":{
+		"equation":[{"name": "result", "terms": [[{"prefactor":1},{"type":"Propagator","legs":[["A",1],["A",2]]},{"type":"GammaN","legs":[["A",-2],["cb",-3],["c",-101]]},{"type":"Propagator","legs":[["c",4],["cb",3]]},{"type":"GammaN","legs":[["A",-5],["cb",-102],["c",-4]]},{"type":"Propagator","legs":[["A",5],["A",6]]},{"type":"Rdot","legs":[["A",-6],["A",-1]]}],[{"prefactor":1},{"type":"Propagator","legs":[["c",7],["cb",8]]},{"type":"GammaN","legs":[["A",-9],["cb",-8],["c",-101]]},{"type":"Propagator","legs":[["A",9],["A",10]]},{"type":"GammaN","legs":[["A",-10],["cb",-102],["c",-11]]},{"type":"Propagator","legs":[["c",11],["cb",12]]},{"type":"Rdot","legs":[["cb",-12],["c",-7]]}]]}],
+		"fields":{"commuting":[{"name":"A","indices":["v$10890","col$10890"]}],"grassmann":[{"pair":["cb","c"],"indices":["col$10890"],"statistics":"Bose"}]},
+		"objects":{"constant":["Rdot","S"]},
+		"truncation":{"GammaN":[["A","A"],["A","A","A"],["A","A","A","A"],["A","cb","c"],["cb","c"]],"Propagator":[["A","A"],["cb","c"]],"Rdot":[["A","A"],["cb","c"]],"S":[["A","A"],["A","A","A"],["A","A","A","A"],["cb","c"],["cb","c","A"]]},
+		"run":{"truncate":false,"simplify":false}
+	},
+	"routed":[
+		{"names":["p1","l1"],"fermi":[false,false],"legs":[[[0,-1],[0,1]],[[0,-1],[-1,1],[1,0]],[[-1,1],[1,-1]],[[0,1],[-1,0],[1,-1]],[[0,-1],[0,1]],[[0,-1],[0,1]]]},
+		{"names":["p1","l1"],"fermi":[false,false],"legs":[[[0,-1],[0,1]],[[-1,1],[0,-1],[1,0]],[[1,-1],[-1,1]],[[1,-1],[-1,0],[0,1]],[[0,-1],[0,1]],[[0,-1],[0,1]]]}
+	]
+}

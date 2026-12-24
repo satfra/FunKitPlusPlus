@@ -1,0 +1,15 @@
+# Exported from TensorBases by scripts/export_tensorbases_toml.m; regenerate rather than edit.
+[basis.qbqSF]
+description = "Quark propagator basis (single flavor)"
+author = "FR Sattler"
+fields = ["qb", "q"]
+groups = { color = "SU" }
+legs = [
+  { momentum = "p1", indices = ["d1", "A1"], types = ["Dirac", "fund(color)"] },
+  { momentum = "p2", indices = ["d2", "A2"], types = ["Dirac", "fund(color)"] },
+]
+momentum_conservation = { p2 = "-p1" }
+elements = [
+  "I delta[color, A1, A2] slash[p1, d1, d2]",
+  "delta[d1, d2] delta[color, A1, A2]",
+]
