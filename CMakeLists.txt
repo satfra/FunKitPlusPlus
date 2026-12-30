@@ -30,6 +30,7 @@ set(SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/source/emit/cpp_scalars.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source/emit/trace_function.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source/emit/kernel_arguments.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/source/emit/frequency_dependence.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source/emit/separate_parts.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source/emit/shared_arguments.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source/expr/ast.cpp
@@ -41,6 +42,7 @@ set(SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/source/tensor/instantiate.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source/tensor/momentum.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source/tensor/tensor_sum.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/source/trace/cancel_powers.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source/trace/close_diagram.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source/trace/closed_term.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source/trace/combine_terms.cpp
@@ -61,6 +63,7 @@ set(SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/source/trace/scalar_value.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source/trace/simplify_terms.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source/trace/spinor_loops.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/source/trace/sums_of_variables.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source/trace/term_key.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source/trace/trace_kernel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/source/trace/trace_table.cpp

@@ -7,8 +7,10 @@
 #include <cstddef>
 #include <stdexcept>
 #include <tuple>
+#include <type_traits>
 #include <vector>
 
+#include "../../autodiff.hh"
 #include "../common/multi_value.hh"
 #include "../common/utils.hh"
 #include "interpolation.hh"
@@ -24,12 +26,9 @@ namespace DiFfRG
   struct QuadratureProvider {
     explicit QuadratureProvider(const ConfigTree &) {}
   };
-  struct GPU_exec {
-  };
-  struct TBB_exec {
-  };
-  struct KokkosHost_exec {
-  };
+  struct GPU_exec {};
+  struct TBB_exec {};
+  struct KokkosHost_exec {};
 
   struct TestCoordinates {
     double forward(int i) const { return 0.5 + i; }
@@ -74,15 +73,26 @@ namespace DiFfRG
 
   template <typename Number> TestHandle<Number> to_handle(const TestInterpolator &x) { return {Number(x.number)}; }
   template <typename Number> Number to_handle(const double x) { return Number(x); }
+  template <typename Number, std::size_t N> const auto &to_handle(const autodiff::Real<N, double> &x) { return x; }
 
-  template <int dimension, typename Number, typename Kernel, typename Execution> struct Integrator_p2_1ang {
+  // The number that a type with derivatives is made of
+  template <typename T> struct NumberIn {
+    using type = T;
+  };
+  template <std::size_t N, typename T> struct NumberIn<autodiff::Real<N, T>> {
+    using type = T;
+  };
+
+  template <int dimension, typename Value, typename Kernel, typename Execution> struct Integrator_p2_1ang {
     static_assert(dimension == 4);
+    using Number = typename NumberIn<Value>::type;
+    using Result = std::conditional_t<std::is_same_v<Value, float>, double, Value>;
     double k = 1;
     Integrator_p2_1ang(QuadratureProvider &, const ConfigTree &) {}
 
-    template <typename... T> void get(double &dest, const T &...t) const
+    template <typename... T> void get(Result &dest, const T &...t) const
     {
-      dest = double(Kernel::kernel(Number(k), Number(0.3), to_handle<Number>(t)...) +
+      dest = Result(Kernel::kernel(Number(k), Number(0.3), to_handle<Number>(t)...) +
                     Kernel::constant(to_handle<Number>(t)...));
     }
     template <typename Coordinates, typename... T>
@@ -92,7 +102,7 @@ namespace DiFfRG
         get(dest[i], coordinates.forward(i), t...);
       return {};
     }
-    template <typename... T> void map_points(const PointSpan<double> dest, const T &...t) const
+    template <typename... T> void map_points(const PointSpan<Result> dest, const T &...t) const
     {
       for (std::size_t i = 0; i < dest.size(); ++i)
         get(dest[i], at_point(t, i)...);
@@ -135,7 +145,11 @@ namespace DiFfRG
     }
   };
 
-  template <typename Flow> void all_set_k(Flow &flow, const double k) { flow.integrator.k = k; }
+  template <typename Flow> void all_set_k(Flow &flow, const double k)
+  {
+    flow.integrator.k = k;
+    if constexpr (requires { flow.integrator_AD; }) flow.integrator_AD.k = flow.integrator_AD2.k = k;
+  }
   template <typename Flow> void all_set_T(Flow &, const double) {}
   template <typename Flow> void all_set_typical_E(Flow &, const double) {}
   template <typename Flow> void all_set_light_E(Flow &, const double) {}

@@ -42,8 +42,8 @@ namespace FunKit
 
     // Writes the results of all instructions at one point to `results`, with every number rounded by `round`
     template <class Round>
-    void run(const std::vector<numtracer::RInstr> &instructions, std::span<const std::vector<double> *const> inputs,
-             std::size_t point, std::vector<double> &results, const Round &round)
+    void run_at(const std::vector<numtracer::RInstr> &instructions, std::span<const std::vector<double> *const> inputs,
+                std::size_t point, std::vector<double> &results, const Round &round)
     {
       results.clear();
       const auto result = [&](int position) { return position < 0 ? 0. : results[static_cast<std::size_t>(position)]; };
@@ -67,6 +67,18 @@ namespace FunKit
         default:
           loud_throw("NumTracer returned an unknown operation.");
         }
+    }
+
+    // The largest difference at these points, relative to the largest exact value; 0 if all of these are 0
+    double relative_difference(std::span<const std::complex<double>> values,
+                               std::span<const std::complex<double>> exact)
+    {
+      double largest = 0, error = 0;
+      for (std::size_t point = 0; point < exact.size(); ++point) {
+        largest = std::max(largest, std::abs(exact[point]));
+        error = std::max(error, std::abs(values[point] - exact[point]));
+      }
+      return largest > 0 ? error / largest : 0;
     }
 
     // Random numbers, the same ones in every run
@@ -118,11 +130,11 @@ namespace FunKit
       return *point_at(variables, frame, pool, true);
     }
 
-    // Changes the variables of the loop until inverse_square is 10^3/loop^2, none if it stays smaller
-    std::optional<EvaluationPoint> approach(ScalarId inverse_square, const std::string &loop, Variables variables,
-                                            const Frame &frame, const ScalarPool &pool, Random &random)
+    // Changes the variables of the loop until inverse_square is 1/(target loop^2), none if it stays smaller
+    std::optional<EvaluationPoint> approach(ScalarId inverse_square, const std::string &loop, double target,
+                                            Variables variables, const Frame &frame, const ScalarPool &pool,
+                                            Random &random)
     {
-      constexpr double target = 1e-3;
       // 1/(inverse_square loop^2), infinite where there is no point
       const auto square = [&](const Variables &at) {
         const std::optional<EvaluationPoint> point = point_at(at, frame, pool);
@@ -181,7 +193,7 @@ namespace FunKit
   }
 
   RoundingErrors::RoundingErrors(const Frame &frame, std::span<const ScalarId> inverse_squares, ScalarId loop,
-                                 ScalarPool &pool)
+                                 double small, ScalarPool &pool)
       : pool_(pool), similar_(3)
   {
     Random random;
@@ -195,7 +207,7 @@ namespace FunKit
           variables[length] = std::pow(10., random.between(-0.3, 0.3));
         random_directions(variables, frame, pool, random);
         std::optional<EvaluationPoint> point =
-            approach(inverse_square, name_of_loop, std::move(variables), frame, pool, random);
+            approach(inverse_square, name_of_loop, small, std::move(variables), frame, pool, random);
         if (!point) break;
         found.push_back(*std::move(point));
       }
@@ -215,18 +227,33 @@ namespace FunKit
     return it->second;
   }
 
-  double RoundingErrors::of(const numtracer::GenProg &program, std::span<const std::vector<double> *const> inputs) const
+  RoundingErrors::Results RoundingErrors::run(const numtracer::GenProg &program,
+                                              std::span<const std::vector<double> *const> inputs) const
   {
-    std::vector<std::complex<double>> exact, rounded;
-    std::vector<double> results;
-    const auto result = [&](int root) { return root < 0 ? 0. : results[static_cast<std::size_t>(root)]; };
+    Results result;
+    std::vector<double> values;
+    const auto value = [&](int root) { return root < 0 ? 0. : values[static_cast<std::size_t>(root)]; };
     for (std::size_t point = 0; point < points_.size(); ++point) {
-      run(program.ins, inputs, point, results, [](double x) { return x; });
-      exact.emplace_back(result(program.root), result(program.rootIm));
-      run(program.ins, inputs, point, results, to_single_precision);
-      rounded.emplace_back(result(program.root), result(program.rootIm));
+      run_at(program.ins, inputs, point, values, [](double x) { return x; });
+      result.exact.emplace_back(value(program.root), value(program.rootIm));
+      run_at(program.ins, inputs, point, values, to_single_precision);
+      result.rounded.emplace_back(value(program.root), value(program.rootIm));
     }
-    return difference(rounded, exact);
+    return result;
+  }
+
+  double RoundingErrors::difference(const Results &results, const Results &reference) const
+  {
+    constexpr double lost = 1e-2;
+    double worst = 0;
+    for (std::size_t first = 0; first < points_.size(); first += similar_) {
+      const auto here = [&](const std::vector<std::complex<double>> &values) {
+        return std::span(values).subspan(first, similar_);
+      };
+      if (relative_difference(here(reference.rounded), here(reference.exact)) < lost)
+        worst = std::max(worst, relative_difference(here(results.exact), here(reference.exact)));
+    }
+    return worst;
   }
 
   std::vector<std::vector<double>> RoundingErrors::results(const std::vector<numtracer::RInstr> &instructions,
@@ -236,7 +263,7 @@ namespace FunKit
     std::vector<std::vector<double>> values(roots.size());
     std::vector<double> results;
     for (std::size_t point = 0; point < points_.size(); ++point) {
-      run(instructions, inputs, point, results, [](double x) { return x; });
+      run_at(instructions, inputs, point, results, [](double x) { return x; });
       for (std::size_t r = 0; r < roots.size(); ++r)
         values[r].push_back(roots[r] < 0 ? 0. : results[static_cast<std::size_t>(roots[r])]);
     }
@@ -247,14 +274,8 @@ namespace FunKit
                                     std::span<const std::complex<double>> exact) const
   {
     double worst = 0;
-    for (std::size_t first = 0; first < points_.size(); first += similar_) {
-      double largest = 0, error = 0;
-      for (std::size_t point = first; point < first + similar_; ++point) {
-        largest = std::max(largest, std::abs(exact[point]));
-        error = std::max(error, std::abs(values[point] - exact[point]));
-      }
-      if (largest > 0) worst = std::max(worst, error / largest);
-    }
+    for (std::size_t first = 0; first < points_.size(); first += similar_)
+      worst = std::max(worst, relative_difference(values.subspan(first, similar_), exact.subspan(first, similar_)));
     return worst;
   }
 } // namespace FunKit

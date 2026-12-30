@@ -30,12 +30,12 @@ namespace FunKit
    * The language has numbers, symbols, patterns x_, calls f[...], lists {...}, the operators + - * / ^,
    * multiplication by juxtaposition ("2 x") and (* nested comments *). ^ binds tightest and is
    * right-associative, then signs, then products, then sums. Newlines are plain whitespace, since an input
-   * is a single expression.
+   * is a single expression. A symbol may consist of several names with dots in between, e.g. ZA.proj.
    *
    * @throws ParseError on a syntax error, including nesting deeper than 200 levels.
    */
   Ast parse_expr(std::string_view text);
 
-  /// @brief Whether `text` is exactly one symbol of the language, such as "Nc" (not "col-our", "2x" or "x_").
+  /// @brief Whether `text` is exactly one symbol of the language, such as "Nc" (not "col-our", "2x", "x_" or "a.b").
   bool is_symbol_name(std::string_view text);
 } // namespace FunKit

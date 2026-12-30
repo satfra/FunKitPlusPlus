@@ -29,30 +29,48 @@ namespace FunKit
     /// ones. The pool must outlive the object.
     RoundingErrors(const Frame &frame, ScalarPool &pool);
     /**
-     * @brief Takes points where momenta k of the lines are small, k^2 = 10^-3 l^2.
+     * @brief Takes points where momenta k of the lines are small, k^2 = small l^2.
      *
      * There, a trace such as (l^2 p^2 - (l.p)^2)/(k^2 k^2) with k = l + p is a small number divided by a small number.
      * @param frame the frame
      * @param inverse_squares the 1/k^2, those that do not become large are left out
      * @param loop the length of the loop momentum l
+     * @param small e.g. 10^-3
      * @param pool the pool of the frame's scalars, which must outlive the object
      */
-    RoundingErrors(const Frame &frame, std::span<const ScalarId> inverse_squares, ScalarId loop, ScalarPool &pool);
+    RoundingErrors(const Frame &frame, std::span<const ScalarId> inverse_squares, ScalarId loop, double small,
+                   ScalarPool &pool);
 
     /// @brief The values of a scalar at all sample points. One with functions or symbols that the frame does not have
     /// gets the same number everywhere. The reference stays valid.
     const std::vector<double> &values(ScalarId scalar);
 
+    /// @brief The results of a program at all sample points.
+    struct Results {
+      std::vector<std::complex<double>> exact;   ///< in double precision
+      std::vector<std::complex<double>> rounded; ///< in single precision
+    };
+    /**
+     * @brief Runs a program in both precisions. Can be called in parallel.
+     * @param program the program
+     * @param inputs the values() of its inputs
+     */
+    Results run(const numtracer::GenProg &program, std::span<const std::vector<double> *const> inputs) const;
     /**
      * @brief The largest relative error of a program in single precision.
      *
      * At each choice of the lengths, the error is compared to the largest result among some directions, so that a
-     * direction where the trace is 0 does not count. Can be called in parallel.
-     * @param program the program
-     * @param inputs the values() of its inputs
+     * direction where the trace is 0 does not count.
      * @return e.g. 1e-7 if no digits are lost, and 1 or more if none is left
      */
-    double of(const numtracer::GenProg &program, std::span<const std::vector<double> *const> inputs) const;
+    double of(const Results &results) const { return difference(results.rounded, results.exact); }
+    /**
+     * @brief The largest relative difference of two programs for the same trace, apart from rounding errors.
+     * @param results of the one program
+     * @param reference of the other one. Points where it loses its digits in single precision are left out, so its
+     * results in double precision are exact enough at the others
+     */
+    double difference(const Results &results, const Results &reference) const;
 
     /**
      * @brief The results of a program in double precision.

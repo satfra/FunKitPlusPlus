@@ -145,6 +145,21 @@ TEST_CASE("Common factors cancel in products of momenta", "[emit][kernel_argumen
         " 4 (1 - S1 Sin[SPhi])^2 (2 + S1 Sin[SPhi] + Sqrt[3] S1 Cos[SPhi])^2))");
 }
 
+TEST_CASE("Only positive factors are taken out of roots", "[emit][kernel_arguments]")
+{
+  Fixture f;
+  f.spec.frame.parameters = {"T"};
+  const auto check = [&](const std::string &text, const std::string &result) {
+    INFO(text);
+    const std::string value = f.expressed(text);
+    CHECK(value == f.expected(result));
+  };
+  // The first term is negative in one of them
+  check("Sqrt[2/3 (2 sps[lf1, lf1] - sp[lf1, lf1])]", "Sqrt[2/3] Sqrt[L^2 - w^2 - 2 Pi T w - Pi^2 T^2]");
+  check("Sqrt[2/3 (sp[lf1, lf1] - 2 sps[lf1, lf1])]", "Sqrt[2/3] Sqrt[w^2 + 2 Pi T w + Pi^2 T^2 - L^2]");
+  check("Sqrt[sps[lf1, lf1] sp[lf1, lf1] - sps[lf1, lf1]^2]", "Sqrt[L^2] Sqrt[w^2 + 2 Pi T w + Pi^2 T^2]");
+}
+
 TEST_CASE("Values are put into the components", "[emit][kernel_arguments]")
 {
   Fixture f;

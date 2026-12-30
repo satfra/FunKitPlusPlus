@@ -116,16 +116,20 @@ TEST_CASE("The value of a traced kernel", "[trace][traced_kernel]")
        {{Kind::Input, 3}, {Kind::Constant, 0}, {Kind::Subtract, 0, 1}, {Kind::Negate, 2}, {Kind::Add, 2, 2}},
        3,
        4});
-  kernel.outputs = {{"first", {{factor, 0}}}, {"both", {{minus, 0}, {factor, 1}}}, {"none", {}}};
+  kernel.outputs = {{"first", {{factor, 0}}},
+                    {"both", {{minus, 0}, {factor, 1}}},
+                    {"none", {}},
+                    {"real part of one term", {{factor, 0}, {factor, 1, true}}}};
 
   const auto values = FunKit::evaluate(kernel, f.point);
-  REQUIRE(values.size() == 3);
+  REQUIRE(values.size() == 4);
   const Complex I{0, 1};
   const double first = 4 * 4 * 1 + 4 * 9;
   const Complex second = -28. + I * 56.;
   REQUIRE(close_to(values[0], 5. * I * first));
   REQUIRE(close_to(values[1], -2 * first + 5. * I * second));
   REQUIRE(values[2] == 0.);
+  REQUIRE(close_to(values[3], 5. * I * first + (5. * I * second).real()));
 }
 
 TEST_CASE("A traced kernel with a wrong position is an error", "[trace][traced_kernel]")

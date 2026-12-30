@@ -19,11 +19,11 @@ namespace FunKit
   namespace
   {
     // Whether a leg of another object than the one at `except` has the superindex. FMinus and SymmFactor factors repeat
-    // superindices without contracting them, so they do not count.
+    // superindices without contracting them, so they do not count, and neither do removed objects.
     bool is_contracted_elsewhere(const FTerm &term, Idx sidx, Idx except)
     {
       for (Idx j = 0; j < Idx(term.size()); ++j) {
-        if (j == except || is_sign_factor(term[j])) continue;
+        if (j == except || term[j].type == ObjectType::None || is_sign_factor(term[j])) continue;
         for (const auto &leg : term[j].legs)
           if (std::abs(leg.second) == std::abs(sidx)) return true;
       }
@@ -33,8 +33,8 @@ namespace FunKit
     // Contract the metric at gamma_idx: rename its closed superindex to the other one, everywhere in the term, cf.
     // ReduceGamma (FEDeriK/Metric.m). If both legs of the metric have the same position, the renamed legs switch
     // theirs. Returns false and leaves the term untouched if both superindices are open, since the metric then joins
-    // two external legs.
-    bool contract_gamma(FTerm &term, Idx gamma_idx)
+    // two external legs. The caller multiplies the term by the value of the metric.
+    bool contract_gamma(const Setup &setup, FTerm &term, Idx gamma_idx)
     {
       const Idx i1 = term[gamma_idx].legs[0].second;
       const Idx i2 = term[gamma_idx].legs[1].second;
@@ -44,10 +44,21 @@ namespace FunKit
       const Idx flip = ((i1 < 0) == (i2 < 0)) ? -1 : 1;
       const Idx from = closed1 ? i1 : i2;
       const Idx to = closed1 ? i2 : i1;
+      const FieldIdx to_field = term[gamma_idx].legs[closed1 ? 1 : 0].first;
       for (Idx j = 0; j < Idx(term.size()); ++j) {
         if (j == gamma_idx) continue;
-        for (auto &leg : term[j].legs)
-          if (std::abs(leg.second) == std::abs(from)) leg.second = (leg.second < 0 ? -1 : 1) * flip * std::abs(to);
+        for (auto &leg : term[j].legs) {
+          if (std::abs(leg.second) != std::abs(from)) continue;
+          leg.second = (leg.second < 0 ? -1 : 1) * flip * std::abs(to);
+          // In another metric, a leg which switches its position also takes the other field. gamma^{ab} X_b and
+          // X^b gamma_{ba} give no sign, the opposite order of the legs gives (-1)^{aa}. The value of this metric is
+          // +-1, so the factor here removes the one of the caller.
+          if (flip < 0 && term[j].type == ObjectType::gamma) {
+            leg.first = to_field;
+            term.value *= setup.gamma(term[gamma_idx].legs[0], term[gamma_idx].legs[1]);
+            if ((i1 < 0) != closed1 && setup.is_grassmann_field(to_field)) term.value *= -1;
+          }
+        }
       }
       return true;
     }
@@ -371,7 +382,7 @@ namespace FunKit
           term.value = 0;
           return;
         }
-        if (!contract_gamma(term, oi)) break;
+        if (!contract_gamma(setup, term, oi)) break;
         term.value *= metric;
         term[oi].type = ObjectType::None;
         changed = true;

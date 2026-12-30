@@ -1,8 +1,10 @@
 #include "emit/diffrg_flows.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <map>
+#include <ranges>
 #include <string>
 #include <vector>
 
@@ -51,14 +53,48 @@ namespace FunKit
       return checks;
     }
 
+    // A member of the integrator class that does the integrals
+    struct IntegratorMember {
+      std::string name;   // as DiFfRG expects it
+      std::string prefix; // of its files
+      std::string number; // the type of a result and of the differentiable arguments
+    };
+
+    // One for numbers, and if arguments are differentiable, two for numbers with their first derivative or the first
+    // two
+    std::vector<IntegratorMember> integrators(const KernelSpec &kernel)
+    {
+      std::vector<IntegratorMember> members{{"integrator", "CT", "double"}};
+      if (std::ranges::any_of(kernel.arguments, &KernelArgument::differentiable)) {
+        members.push_back({"integrator_AD", "AD", "autodiff::real"});
+        members.push_back({"integrator_AD2", "AD2", "autodiff::Real<2, double>"});
+      }
+      return members;
+    }
+
     // The files in src/ of a kernel, without their directory
+    std::string get_source(const std::string &prefix) { return prefix + "_get.cc"; }
+    std::string map_points_source(const std::string &prefix) { return prefix + "_map_points.cc"; }
+    std::string map_source(std::size_t coordinates) { return "CT_map_" + std::to_string(coordinates + 1) + ".cc"; }
     std::vector<std::string> source_names(const KernelSpec &kernel)
     {
-      std::vector<std::string> names{"constructor.cc", "CT_get.cc"};
-      for (std::size_t i = 1; i <= settings_of(kernel).coordinates.size(); ++i)
-        names.push_back("CT_map_" + std::to_string(i) + ".cc");
-      if (settings_of(kernel).map_points) names.push_back("CT_map_points.cc");
+      const DiffrgSettings &settings = settings_of(kernel);
+      std::vector<std::string> names{"constructor.cc"};
+      for (const IntegratorMember &member : integrators(kernel)) {
+        names.push_back(get_source(member.prefix));
+        for (std::size_t i = 0; member.name == "integrator" && i < settings.coordinates.size(); ++i)
+          names.push_back(map_source(i));
+        if (settings.map_points) names.push_back(map_points_source(member.prefix));
+      }
       return names;
+    }
+
+    // precompute() has all arguments but the differentiable ones
+    std::vector<KernelArgument> arguments_of_precompute(const KernelSpec &kernel)
+    {
+      std::vector<KernelArgument> arguments = kernel.arguments;
+      std::erase_if(arguments, &KernelArgument::differentiable);
+      return arguments;
     }
 
     // The number of points in map_points()
@@ -70,17 +106,19 @@ namespace FunKit
     // The body of map_points(). The numbers among the arguments are PointArgs, and so `precomputed` values that depend
     // on them are computed per point, unless all points share these numbers. An argument has no '_' in its name, so it
     // cannot clash with the local variables.
-    std::vector<std::string> map_points_body(const KernelSpec &kernel, const DiffrgKernelCode &code)
+    std::vector<std::string> map_points_body(const KernelSpec &kernel, const DiffrgKernelCode &code,
+                                             const std::string &integrator)
     {
       const std::string size = dest_size(code);
       std::vector<std::string> body = grid_checks(kernel.arguments);
-      std::string call = "integrator.map_points(dest, " +
+      std::string call = integrator + ".map_points(dest, " +
                          join(kernel.frame.external, "", [](const std::string &name) { return name + ", "; }) +
                          join(kernel.arguments, ", ", &KernelArgument::name);
       if (code.precomputed > 0) {
         const std::string count = std::to_string(code.precomputed);
         std::vector<std::string> conditions; // for the same values at all points
-        for (const KernelArgument &argument : kernel.arguments)
+        const std::vector<KernelArgument> parameters = arguments_of_precompute(kernel);
+        for (const KernelArgument &argument : parameters)
           if (is_number_type(argument.type)) {
             body.push_back(argument.name + ".check_size(" + size + ");");
             conditions.push_back("!" + argument.name + ".per_point()");
@@ -90,7 +128,7 @@ namespace FunKit
         body.push_back("std::array<std::vector<double>, " + count + "> parameter_values;");
         body.push_back("for (std::size_t i_point = 0; i_point < (all_shared ? 1 : " + size + "); ++i_point) {");
         body.push_back("  const auto point_values = " + kernel.name + "_kernel<Regulator>::precompute(" +
-                       join(kernel.arguments, ", ",
+                       join(parameters, ", ",
                             [](const KernelArgument &argument) {
                               return argument.name + (is_number_type(argument.type) ? "[i_point]" : "");
                             }) +
@@ -110,6 +148,23 @@ namespace FunKit
     }
 
     // A file in src/: one function of the integrator, given up to its body, with these lines in it
+    // CMake code that sets the options of a kernel's sources, empty if there are none
+    std::string compiler_options(const KernelSpec &kernel, const DiffrgKernelCode &code)
+    {
+      if (!code.long_products) return "";
+      std::string sources;
+      for (const std::string &name : source_names(kernel))
+        sources += " ${CMAKE_CURRENT_LIST_DIR}/src/" + name;
+      return "# Written by FunKit: options of the compiler for the kernel '" + kernel.name +
+             "'.\n"
+             "# By default, ptxas orders the operations of long products of matrices such that most results have to "
+             "wait\n"
+             "# in memory, which can make the kernel several times slower.\n"
+             "if(Kokkos_ENABLE_CUDA)\n"
+             "  set_source_files_properties(" +
+             sources.substr(1) + "\n    PROPERTIES COMPILE_OPTIONS \"-Xptxas;-O1\")\nendif()\n";
+    }
+
     SourceFile source_file(const KernelSpec &kernel, const std::string &file, const std::string &kernel_header,
                            const std::string &head, const std::vector<std::string> &body)
     {
@@ -139,48 +194,63 @@ namespace FunKit
     // With several outputs, there is one destination for each
     const bool several = code.outputs.size() > 1;
     const std::string count = std::to_string(code.outputs.size()), number = cpp_name(settings.number),
-                      map_dest = several ? "const std::array<double *, " + count + "> &dest" : "double *dest",
-                      get_dest =
-                          (several ? "DiFfRG::MultiValue<double, " + count + "> &" : "double &") + std::string("dest"),
-                      points_dest = several ? "const std::array<PointSpan<double>, " + count + "> &dest"
-                                            : "const PointSpan<double> dest";
+                      map_dest = several ? "const std::array<double *, " + count + "> &dest" : "double *dest";
+    const std::vector<IntegratorMember> members = integrators(kernel);
+    const auto get_dest = [&](const std::string &type) {
+      return (several ? "DiFfRG::MultiValue<double, " + count + ">" : type) + " &dest";
+    };
+    const auto points_dest = [&](const std::string &type) {
+      return several ? "const std::array<PointSpan<double>, " + count + "> &dest"
+                     : "const PointSpan<" + type + "> dest";
+    };
 
     std::string external, external_names; // each followed by a comma
     for (const std::string &name : kernel.frame.external) {
       external += "const double " + name + ", ";
       external_names += name + ", ";
     }
-    const std::string parameters = join(kernel.arguments, ", ", [](const KernelArgument &argument) {
-      return "const " + argument.type + (is_number_type(argument.type) ? " " : " &") + argument.name;
-    });
+    // The parameters of get() or map(), where the differentiable ones have this type
+    const auto parameters = [&](const std::string &type) {
+      return join(kernel.arguments, ", ", [&](const KernelArgument &argument) {
+        const std::string own = argument.differentiable ? type : argument.type;
+        return "const " + own + (is_number_type(own) ? " " : " &") + argument.name;
+      });
+    };
     const std::string names = join(kernel.arguments, ", ", &KernelArgument::name);
     // Calls a function of the integrator, which starts like this, and passes the parameters
     const auto call = [&](const std::string &start) {
       std::vector<std::string> body = grid_checks(kernel.arguments);
       std::string further;
       if (code.precomputed > 0)
-        body.push_back("const auto parameter_values = " + kernel.name + "_kernel<Regulator>::precompute(" + names +
-                       ");");
+        body.push_back("const auto parameter_values = " + kernel.name + "_kernel<Regulator>::precompute(" +
+                       join(arguments_of_precompute(kernel), ", ", &KernelArgument::name) + ");");
       for (std::size_t i = 0; i < code.precomputed; ++i)
         further += ", parameter_values[" + std::to_string(i) + "]";
       body.push_back(start + names + further + ");");
       return body;
     };
-    const std::string get = "get(" + get_dest + ", " + external + parameters + ")";
-    const auto map = [&](const std::string &coordinates) {
-      return "map(" + map_dest + ", const " + coordinates + " &coordinates, " + parameters + ")";
+    const auto get = [&](const std::string &type) {
+      return "get(" + get_dest(type) + ", " + external + parameters(type) + ")";
     };
-    std::string points = points_dest + ", "; // the arguments of map_points() before the parameters
-    for (const std::string &name : kernel.frame.external)
-      points += "const PointArg<double> &" + name + ", ";
-    const std::string map_points =
-        "map_points(" + points +
-        join(kernel.arguments, ", ",
-             [](const KernelArgument &argument) {
-               return "const " + (is_number_type(argument.type) ? "PointArg<" + argument.type + ">" : argument.type) +
-                      " &" + argument.name;
-             }) +
-        ")";
+    const auto map = [&](const std::string &coordinates) {
+      return "map(" + map_dest + ", const " + coordinates + " &coordinates, " + parameters("double") + ")";
+    };
+    // The arguments of map_points() before the parameters, and all of it
+    const auto points = [&](const std::string &type) {
+      return points_dest(type) + ", " + join(kernel.frame.external, "", [](const std::string &name) {
+               return "const PointArg<double> &" + name + ", ";
+             });
+    };
+    const auto map_points = [&](const std::string &type) {
+      return "map_points(" + points(type) +
+             join(kernel.arguments, ", ",
+                  [&](const KernelArgument &argument) {
+                    const std::string own = argument.differentiable ? type : argument.type;
+                    return "const " + (is_number_type(argument.type) ? "PointArg<" + own + ">" : own) + " &" +
+                           argument.name;
+                  }) +
+             ")";
+    };
 
     Lines header;
     header.add(0, "// Written by FunKit: the integrator of the kernel '" + kernel.name + "'.");
@@ -207,9 +277,18 @@ namespace FunKit
     header.add(0, "");
     header.add(4, class_name + "(" + constructor_parameters + ");");
     header.add(0, "");
-    header.add(4, settings.integrator + "<" + std::to_string(kernel.frame.momenta.at(0).components.size()) + ", " +
-                      (several ? "DiFfRG::MultiValue<" + number + ", " + count + ">" : number) + ", " + kernel.name +
-                      "_kernel<Regulator>, " + space + "> integrator;");
+    for (const IntegratorMember &member : members) {
+      const std::string value = &member != &members.front() ? member.number
+                                : several                   ? "DiFfRG::MultiValue<" + number + ", " + count + ">"
+                                                            : number;
+      if (&member == &members.front() + 1)
+        header.add(4, "// These also give the first derivative, or the first two, with respect to " +
+                          join(kernel.arguments | std::views::filter(&KernelArgument::differentiable), ", ",
+                               &KernelArgument::name) +
+                          ", as get() and map_points() of numbers with derivatives");
+      header.add(4, settings.integrator + "<" + std::to_string(kernel.frame.momenta.at(0).components.size()) + ", " +
+                        value + ", " + kernel.name + "_kernel<Regulator>, " + space + "> " + member.name + ";");
+    }
     header.add(0, "");
     if (several) {
       header.add(4, "// Results, one dest for each: " + join(code.outputs, ", "));
@@ -229,23 +308,27 @@ namespace FunKit
       header.add(0, "");
     }
     header.add(4, "// The integral at one point");
-    header.add(4, "void " + get + ";");
-    header.add(4, "template <typename... T>");
-    header.add(4, "void get(" + get_dest + ", " + external + "const device::tuple<T...> &parameters)");
-    header.add(4, "{");
-    header.add(6, "device::apply([&](const auto &...t) { get(dest, " + external_names + "t...); }, parameters);");
-    header.add(4, "}");
+    for (const IntegratorMember &member : members) {
+      header.add(4, "void " + get(member.number) + ";");
+      header.add(4, "template <typename... T>");
+      header.add(4, "void get(" + get_dest(member.number) + ", " + external + "const device::tuple<T...> &parameters)");
+      header.add(4, "{");
+      header.add(6, "device::apply([&](const auto &...t) { get(dest, " + external_names + "t...); }, parameters);");
+      header.add(4, "}");
+    }
     header.add(0, "");
     if (settings.map_points) {
       header.add(4, "// The integral at " + dest_size(code) +
                         " points: a number is the same at all of them, a vector has one value per point");
-      header.add(4, "void " + map_points + ";");
-      header.add(4, "template <typename... T>");
-      header.add(4, "void map_points(" + points + "const device::tuple<T...> &parameters)");
-      header.add(4, "{");
-      header.add(6,
-                 "device::apply([&](const auto &...t) { map_points(dest, " + external_names + "t...); }, parameters);");
-      header.add(4, "}");
+      for (const IntegratorMember &member : members) {
+        header.add(4, "void " + map_points(member.number) + ";");
+        header.add(4, "template <typename... T>");
+        header.add(4, "void map_points(" + points(member.number) + "const device::tuple<T...> &parameters)");
+        header.add(4, "{");
+        header.add(6, "device::apply([&](const auto &...t) { map_points(dest, " + external_names +
+                          "t...); }, parameters);");
+        header.add(4, "}");
+      }
       header.add(0, "");
     }
     header.add(2, "private:");
@@ -254,22 +337,26 @@ namespace FunKit
     header.add(0, "} // namespace DiFfRG");
     header.add(0, "using DiFfRG::" + class_name + ";");
 
-    const std::vector<std::string> sources = source_names(kernel);
     std::vector<SourceFile> files{{kernel.name + ".hh", header.text()}};
-    files.push_back(source_file(kernel, sources[0], "kernel.hh",
-                                scope + class_name + "(" + constructor_parameters +
-                                    ") : integrator(quadrature_provider, config), "
-                                    "quadrature_provider(quadrature_provider)",
-                                {}));
-    files.push_back(source_file(kernel, sources[1], "kernel_impl.hh", "void " + scope + get,
-                                call("integrator.get(dest, " + external_names)));
+    files.push_back(source_file(
+        kernel, "constructor.cc", "kernel.hh",
+        scope + class_name + "(" + constructor_parameters + ") : " +
+            join(members, "",
+                 [](const IntegratorMember &member) { return member.name + "(quadrature_provider, config), "; }) +
+            "quadrature_provider(quadrature_provider)",
+        {}));
+    for (const auto &[name, prefix, type] : members) {
+      files.push_back(source_file(kernel, get_source(prefix), "kernel_impl.hh", "void " + scope + get(type),
+                                  call(name + ".get(dest, " + external_names)));
+      if (settings.map_points)
+        files.push_back(source_file(kernel, map_points_source(prefix), "kernel_impl.hh",
+                                    "void " + scope + map_points(type), map_points_body(kernel, code, name)));
+    }
     for (std::size_t i = 0; i < settings.coordinates.size(); ++i)
-      files.push_back(source_file(kernel, sources[2 + i], "kernel_impl.hh",
+      files.push_back(source_file(kernel, map_source(i), "kernel_impl.hh",
                                   space + " " + scope + map(settings.coordinates[i]),
                                   call("return integrator.map(dest, coordinates, ")));
-    if (settings.map_points)
-      files.push_back(source_file(kernel, sources.back(), "kernel_impl.hh", "void " + scope + map_points,
-                                  map_points_body(kernel, code)));
+    files.push_back({"options.cmake", compiler_options(kernel, code)});
     return files;
   }
 
@@ -332,6 +419,9 @@ namespace FunKit
     for (const KernelSpec *kernel : kernels)
       for (const std::string &name : source_names(*kernel))
         text += "\n    ${CMAKE_CURRENT_SOURCE_DIR}/" + kernel->name + "/src/" + name;
-    return text + ")\ntarget_link_libraries(" + flows.name + " PUBLIC DiFfRG::DiFfRG)\n";
+    text += ")\ntarget_link_libraries(" + flows.name + " PUBLIC DiFfRG::DiFfRG)\n";
+    for (const KernelSpec *kernel : kernels)
+      text += "include(${CMAKE_CURRENT_SOURCE_DIR}/" + kernel->name + "/options.cmake OPTIONAL)\n";
+    return text;
   }
 } // namespace FunKit

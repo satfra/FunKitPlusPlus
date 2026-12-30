@@ -3,9 +3,12 @@
 // Private header: pieces of C++ expressions, used by the emitter.
 
 #include <array>
+#include <cctype>
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #include "emit/diffrg_settings.hpp"
 
@@ -40,6 +43,27 @@ namespace FunKit
     return text;
   }
 
+  /**
+   * @brief A constant: a fraction with exactly this value, e.g. "2. / 3.", or else cpp_number().
+   *
+   * It is a fraction if its denominator is at most 1000 and this is shorter. The compiler computes it, unless it comes
+   * after another factor: x * 2. / 3. has a division, see as_later_factor().
+   */
+  inline CppCode cpp_constant(double value, NumberType type)
+  {
+    std::string text = cpp_number(value, type);
+    const auto precedence = [&](Precedence of_positive) { return value < 0 ? Precedence::Product : of_positive; };
+    if (text.size() > std::string_view("1. / 3.").size())
+      for (int denominator = 2; denominator <= 1000; ++denominator) {
+        const double numerator = std::round(value * denominator);
+        if (numerator / denominator != value) continue;
+        std::string fraction = cpp_number(numerator, type) + " / " + cpp_number(denominator, type);
+        if (fraction.size() >= text.size()) break;
+        return {std::move(fraction), precedence(Precedence::Product)};
+      }
+    return {std::move(text), precedence(Precedence::Atom)};
+  }
+
   /// @brief The text as a whole expression or argument, where outer parentheses are not needed.
   inline std::string alone(const CppCode &code)
   {
@@ -50,6 +74,16 @@ namespace FunKit
   inline std::string in_product(const CppCode &code)
   {
     return code.precedence == Precedence::Sum ? "(" + code.text + ")" : code.text;
+  }
+
+  /// @brief The text as a factor after another one. A fraction at its start stays together: x * (2. / 3. * y).
+  inline std::string as_later_factor(const CppCode &code)
+  {
+    const std::size_t end = code.text.find_first_not_of("-0123456789.f");
+    const bool fraction = code.precedence == Precedence::Product && end != std::string::npos && end > 0 &&
+                          code.text.compare(end, 3, " / ") == 0 &&
+                          std::isdigit(static_cast<unsigned char>(code.text[end + 3]));
+    return fraction ? "(" + code.text + ")" : in_product(code);
   }
 
   /// @brief The text as a denominator.

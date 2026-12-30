@@ -5,7 +5,9 @@
 #include <string>
 #include <vector>
 
+#include "expr/parser.hpp"
 #include "funkit.hpp"
+#include "theory/elaborate.hpp"
 #include "theory/theory.hpp"
 #include "write_tmp.hpp"
 
@@ -224,6 +226,23 @@ functions = ["ZA[p]", "hS[]", "k[x]"]
   REQUIRE(without_groups.theory->symbols.find_head("CF")->kind == HeadKind::Function);
 }
 
+TEST_CASE("Functions whose arguments may come in any order", "[theory][symbols]")
+{
+  const auto setup = load(R"(
+[symbols]
+parameters = ["a", "b", "c"]
+functions = ["V[x, y]", "W[x, y, z]", "F[x, y]"]
+symmetric_functions = ["V", "W"]
+)");
+  FunKit::ScalarPool pool = setup.theory->pool;
+  const auto scalar = [&](const std::string &text) {
+    return FunKit::Elaborator(*setup.theory, {}, pool).scalar(FunKit::parse_expr(text));
+  };
+  CHECK(scalar("V[a, b]") == scalar("V[b, a]"));
+  CHECK(scalar("W[a, b + c, c]") == scalar("W[c, a, c + b]"));
+  CHECK(scalar("F[a, b]") != scalar("F[b, a]"));
+}
+
 TEST_CASE("The regulator functions are declared in every theory", "[theory][symbols]")
 {
   const auto setup = load("");
@@ -268,6 +287,15 @@ TEST_CASE("Symbols reject clashes and malformed declarations", "[theory][symbols
   rejects("[symbols]\nfunctions = [\"ZA[p]\", \"ZA[p, q]\"]\n",
           "The head 'ZA' of [symbols] is already defined by [symbols].");
   rejects("[symbols]\nconstants = [\"k\"]\n", "Unknown key 'constants' in [symbols]");
+
+  const std::string functions = "[symbols]\nfunctions = [\"ZA[p]\", \"V[x, y]\"]\n";
+  rejects(functions + "symmetric_functions = \"V\"\n", "'symmetric_functions' in [symbols] must be an array");
+  rejects(functions + "symmetric_functions = [\"ZA\"]\n",
+          "The function 'ZA' in 'symmetric_functions' in [symbols] needs at least two arguments.");
+  for (const std::string name : {"W", "RB", "Sqrt", "V[x, y]"})
+    rejects(functions + "symmetric_functions = [\"" + name + "\"]\n",
+            "'symmetric_functions' in [symbols] names '" + name +
+                "', which is not the name of a function in [symbols].");
 }
 
 namespace

@@ -236,6 +236,25 @@ TEST_CASE("Elaboration of components", "[theory][elaborate][tensor]")
                       ContainsSubstring("The types of the labels of 'delta[j, 1]' are not determined"));
 }
 
+TEST_CASE("The frequency of a momentum is a scalar", "[theory][elaborate][tensor]")
+{
+  Fixture hot({"mu", "nu"}, "[spacetime]\nheat_bath = true\n");
+  // In powers and functions; elsewhere it is a tensor like other components
+  const auto sum = hot.sum("delta[mu, nu] vec[p1, 0]/(k^2 + (vec[2 p1 - p2, 0] + k)^2)");
+  REQUIRE(sum.terms.size() == 1);
+  REQUIRE(sum.terms[0].factors.size() == 2);
+  REQUIRE(sum.terms[0].coefficient ==
+          hot.elaborator.scalar(FunKit::parse_expr("1/(k^2 + (2 vec[p1, 0] - vec[p2, 0] + k)^2)")));
+  REQUIRE(hot.sum("ZA[vec[p1, 0]] delta[mu, nu]").terms[0].factors.size() == 1);
+  REQUIRE(hot.elaborator.scalar(FunKit::parse_expr("vec[p1 - p1, 0]")) == hot.pool.number(0));
+
+  REQUIRE_THROWS_WITH(hot.sum("vec[p1, mu]^2 delta[mu, nu]"),
+                      ContainsSubstring("A tensor cannot be raised to a power"));
+  REQUIRE_THROWS_WITH(hot.sum("ZA[vec[p1, 0] delta[mu, nu]]"), ContainsSubstring("'ZA' takes scalars"));
+  Fixture cold({"mu", "nu"});
+  REQUIRE_THROWS_WITH(cold.sum("delta[mu, nu]/vec[p1, 0]"), ContainsSubstring("A tensor cannot be raised to a power"));
+}
+
 TEST_CASE("Elaboration rejects wrong label counts", "[theory][elaborate][tensor][robustness]")
 {
   Fixture f({"mu", "nu"});

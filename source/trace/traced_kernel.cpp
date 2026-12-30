@@ -1,5 +1,7 @@
 #include "trace/traced_kernel.hpp"
 
+#include <algorithm>
+
 #include "exceptions.hpp"
 
 namespace FunKit
@@ -79,6 +81,14 @@ namespace FunKit
       }
       return value;
     }
+
+    // Whether the trace is computed without its table, see TraceFromTable::limited_inverses
+    bool beyond_limit(const TraceFromTable &trace, const std::vector<Complex> &inputs, Complex loop)
+    {
+      return std::ranges::any_of(trace.limited_inverses, [&](PosIdx inverse) {
+        return std::abs(at(inputs, inverse) * loop * loop) > trace.limit;
+      });
+    }
   } // namespace
 
   std::vector<Complex> evaluate(const TracedKernel &kernel, const EvaluationPoint &point, bool with_tables)
@@ -88,8 +98,9 @@ namespace FunKit
     for (const ScalarId input : kernel.inputs)
       inputs.push_back(scalar(input));
     for (std::size_t t = 0; t < kernel.traces.size(); ++t) {
-      if (with_tables && t < kernel.tables.size() && kernel.tables[t]) {
-        if (!kernel.lengths) loud_throw("A traced kernel has tables, but no lengths.");
+      const bool has_table = with_tables && t < kernel.tables.size() && kernel.tables[t];
+      if (has_table && !kernel.lengths) loud_throw("A traced kernel has tables, but no lengths.");
+      if (has_table && !beyond_limit(*kernel.tables[t], inputs, scalar(kernel.lengths->loop))) {
         const Complex external = kernel.lengths->external ? scalar(*kernel.lengths->external) : 1;
         traces.push_back(value_of(*kernel.tables[t], inputs, scalar(kernel.lengths->loop), external));
       } else {
@@ -98,8 +109,10 @@ namespace FunKit
     }
     for (const KernelOutput &output : kernel.outputs) {
       Complex sum = 0;
-      for (const auto &[coefficient, trace] : output.terms)
-        sum += scalar(coefficient) * at(traces, trace);
+      for (const auto &[coefficient, trace, real_part] : output.terms) {
+        const Complex value = scalar(coefficient) * at(traces, trace);
+        sum += real_part ? value.real() : value;
+      }
       outputs.push_back(sum);
     }
     return outputs;

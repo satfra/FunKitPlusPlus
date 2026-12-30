@@ -223,8 +223,12 @@ namespace FunKit
 
   ScalarId ScalarPool::call(std::string_view head, std::vector<ScalarId> args)
   {
-    return intern(ScalarKind::Call, name_id(head), 0, args, {});
+    const std::uint32_t name = name_id(head);
+    if (symmetric_heads_.contains(name)) std::ranges::sort(args);
+    return intern(ScalarKind::Call, name, 0, args, {});
   }
+
+  void ScalarPool::declare_symmetric(std::string_view head) { symmetric_heads_.insert(name_id(head)); }
 
   // Sums
 

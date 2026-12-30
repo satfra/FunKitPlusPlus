@@ -39,7 +39,8 @@ namespace FunKit
    * - functions, symbols and all other scalars in front of the tensors, unexpanded, see NamedScalars.
    *
    * A trace is written in those of them that need the fewest operations without losing digits: terms that nearly cancel
-   * where one momentum is much smaller or larger than another are avoided if possible.
+   * where one momentum is much smaller or larger than another are avoided if possible. If it depends on variables only
+   * through a sum, such as x + 2 Pi T + I mu, the sum is computed first, and not multiplied out.
    *
    * If the frame has Lengths among the candidates, TracedKernel::tables gets an entry for each trace that is shorter to
    * compute from a table, or for all with LengthCandidates::single_precision.

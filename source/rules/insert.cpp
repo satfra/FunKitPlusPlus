@@ -38,13 +38,13 @@ namespace FunKit
 
     // The rule of an object with these leg momenta
     RuleMatch match_rule(const Setup &setup, const Object &object, std::span<const Momentum> momenta,
-                         const MomentumSpace &space, std::span<const std::string> rule_sets)
+                         const MomentumSpace &space, const RuleSelection &selection)
     {
       const RuleTable &rules = setup.theory->rules;
-      if (auto match = rules.match(setup, object, momenta, space, rule_sets)) return std::move(*match);
+      if (auto match = rules.match(setup, object, momenta, space, selection)) return std::move(*match);
       const std::vector<FieldIdx> fields = fields_of(object);
       const std::string problem = "No rule for " + describe(setup, object.type, fields);
-      if (!rules.find(object.type, fields, rule_sets).empty())
+      if (!rules.find(object.type, fields, selection).empty())
         throw InputError(problem + " applies to " + describe(momenta, space) + ".");
       const std::vector<std::string> sets = rules.sets(object.type, fields);
       if (object.type == ObjectType::Field)
@@ -181,13 +181,13 @@ namespace FunKit
 
     // The propagator, and its match: per object leg its basis leg, and its sign
     PropagatorRef propagator(const Setup &setup, const Object &object, std::span<const Momentum> momenta,
-                             const MomentumSpace &space, std::span<const std::string> rule_sets, LabelTable &labels,
+                             const MomentumSpace &space, const RuleSelection &selection, LabelTable &labels,
                              ScalarPool &pool, RuleMatch &match)
     {
       Object reversed = object;
       std::ranges::reverse(reversed.legs);
       const std::vector<Momentum> reversed_momenta(momenta.rbegin(), momenta.rend());
-      const RuleMatch reversed_match = match_rule(setup, reversed, reversed_momenta, space, rule_sets);
+      const RuleMatch reversed_match = match_rule(setup, reversed, reversed_momenta, space, selection);
       const Rule &rule = *reversed_match.rule;
       const Theory &theory = *setup.theory;
       if (!std::ranges::equal(theory.field_index_types(rule.fields[0]), theory.field_index_types(rule.fields[1])))
@@ -213,7 +213,7 @@ namespace FunKit
     }
 
     InsertedDiagram insert_with(const Setup &setup, const RoutedTerm &routed, ScalarPool &pool,
-                                const ExternalLabels *given, std::span<const std::string> rule_sets)
+                                const ExternalLabels *given, const RuleSelection &selection)
     {
       LabelTable labels(setup, routed, given);
       InsertedDiagram result{routed.term.value, routed, {}, {}, labels.externals()};
@@ -221,10 +221,10 @@ namespace FunKit
       int sign = 1;
       for (std::size_t o = 0; o < routed.term.size(); ++o) {
         const Object &object = routed.term[o];
-        RuleMatch match = match_rule(setup, object, routed.legs[o], routed.space, rule_sets);
+        RuleMatch match = match_rule(setup, object, routed.legs[o], routed.space, selection);
         if (match.rule->inverse) {
           result.factors.push_back(
-              propagator(setup, object, routed.legs[o], routed.space, rule_sets, labels, pool, match));
+              propagator(setup, object, routed.legs[o], routed.space, selection, labels, pool, match));
           sign *= match.sign;
           result.matches.push_back(std::move(match));
           continue;
@@ -272,8 +272,8 @@ namespace FunKit
   }
 
   InsertedDiagram insert(const Setup &setup, const RoutedTerm &routed, ScalarPool &pool,
-                         const ExternalLabels &externals, std::span<const std::string> rule_sets)
+                         const ExternalLabels &externals, const RuleSelection &selection)
   {
-    return insert_with(setup, routed, pool, &externals, rule_sets);
+    return insert_with(setup, routed, pool, &externals, selection);
   }
 } // namespace FunKit

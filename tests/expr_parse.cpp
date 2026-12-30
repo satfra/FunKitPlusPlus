@@ -42,6 +42,11 @@ TEST_CASE("Expression atoms", "[expr][parse]")
   REQUIRE(full("f[x, y]") == "f[x,y]");
   REQUIRE(full("f[x][y]") == "f[x][y]");
   REQUIRE(full("f [x]") == "f[x]");
+  // Names with a dot, such as a contraction of an equation
+  REQUIRE(full("ZA.proj") == "ZA.proj");
+  REQUIRE(full("2 ZA.proj[1]/x") == "Times[2,ZA.proj[1],Power[x,-1]]");
+  REQUIRE(full("a .5") == "Times[a,.5]");
+  REQUIRE_FALSE(FunKit::is_symbol_name("ZA.proj"));
 
   const auto ast = parse_expr("f[x, 2]");
   REQUIRE(ast.kind == AstKind::Call);
@@ -116,6 +121,7 @@ TEST_CASE("Expression syntax errors", "[expr][parse][robustness]")
                           "{a,",   "a ^",     "1..2",
                           "1.2.3", "1.",      "a # b",
                           "a_b",   "x__",     "_",
+                          "a.",    "a.b.",    "a.b_",
                           "a,b",   "f[a]]",   "\"s\""})
     REQUIRE_THROWS_AS(parse_expr(bad), ParseError);
 

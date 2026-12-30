@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -75,8 +76,13 @@ namespace FunKit
     ScalarId imag();
     /// @brief A named scalar. The pool attaches no meaning to names: "Pi" is a symbol like any other.
     ScalarId symbol(std::string_view name);
-    /// @brief The opaque function call head[args...].
+    /// @brief The opaque function call head[args...]. The arguments of a symmetric head are sorted by id.
     ScalarId call(std::string_view head, std::vector<ScalarId> args);
+    /**
+     * @brief Declares that the value of head[args...] does not depend on the order of the arguments, so that calls
+     * which differ only in the order are the same scalar. It holds for later calls, in this pool and in copies of it.
+     */
+    void declare_symmetric(std::string_view head);
 
     /// @name Arithmetic; each returns the canonical form of the result.
     ///@{
@@ -158,6 +164,7 @@ namespace FunKit
     };
     std::vector<std::string> names_;
     std::unordered_map<std::string, std::uint32_t, NameHash, std::equal_to<>> name_index_;
+    std::unordered_set<std::uint32_t> symmetric_heads_; // indices of their names
   };
 
   /// @brief Copies scalars from one pool into another, equal parts once.

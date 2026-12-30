@@ -107,7 +107,7 @@ namespace FunKit::input
   void read_symbols(const json &table, Theory &theory)
   {
     expect_object(table, "'symbols'");
-    check_keys(table, {"parameters", "functions"}, "[symbols]");
+    check_keys(table, {"parameters", "functions", "symmetric_functions"}, "[symbols]");
     const std::string origin = "[symbols]";
     if (table.contains("parameters"))
       for (const json &entry : expect_array(table.at("parameters"), "'parameters' in [symbols]")) {
@@ -122,6 +122,18 @@ namespace FunKit::input
         const auto slots = std::vector<Slot>(call.children.size() - 1, Slot::of_scalar());
         theory.symbols.add_user(call.children.front().text, HeadKind::Function, {slots}, origin);
       }
+    if (table.contains("symmetric_functions")) {
+      const std::string where = "'symmetric_functions' in [symbols]";
+      for (const json &entry : expect_array(table.at("symmetric_functions"), where)) {
+        const std::string name = as_string(entry, "An entry of " + where);
+        const Head *function = theory.symbols.find_head(name);
+        if (!function || function->kind != HeadKind::Function || function->origin != origin)
+          throw InputError(where + " names '" + name + "', which is not the name of a function in [symbols].");
+        if (function->forms.front().slots.size() < 2)
+          throw InputError("The function '" + name + "' in " + where + " needs at least two arguments.");
+        theory.pool.declare_symmetric(name);
+      }
+    }
   }
 
   void read_macros(const InputFiles &files, Theory &theory)

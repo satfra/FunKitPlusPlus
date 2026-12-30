@@ -101,6 +101,9 @@ namespace FunKit
   void add_line(Frame &frame, const LineMomentum &line, const Frame &original, ComponentSymbols &names,
                 ScalarPool &pool);
 
+  /// @brief The number of terms of a trace, with all its products of dressings.
+  std::size_t number_of_terms(const numtracer::DressedPoly &trace);
+
   /**
    * @brief The momenta of a frame for NumTracer.
    *
@@ -154,13 +157,16 @@ namespace FunKit
      * - cos1^2]) can be eliminated. If the trace depends on scalar products only, the denominators cancel, and the
      * square roots go away too.
      * @param traces traces in symbols(), worked on in parallel
+     * @param most_terms_in_cosines traces with more terms are given only as they are and over common denominators,
+     * since dividing them by such denominators can take hours
      * @return for each, the trace as it is, and over common denominators; then both with such S. The last two then also
      * with scalar products such as r.l for R L S, and squares such as L^2. Where a term lacks the lengths for a scalar
      * product, there is one form with the cosine, one with an inverse length such as 1/L^2 in front of the trace, and
      * one with it in the terms. A replacement that would leave another denominator, or that takes too long, is not
      * made. Forms that are equal are given only once.
      */
-    std::vector<std::vector<Form>> forms(std::span<const numtracer::DressedPoly> traces) const;
+    std::vector<std::vector<Form>> forms(std::span<const numtracer::DressedPoly> traces,
+                                         std::size_t most_terms_in_cosines) const;
 
     /// @brief A polynomial over a common denominator, sorted by the powers of the lengths, see TraceFromTable::Part.
     struct PowersOfLengths {

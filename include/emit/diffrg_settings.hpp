@@ -13,6 +13,7 @@ namespace FunKit
     std::string name;             ///< a parameter or function from [symbols], a symbolic rank or dimension
     std::string type = {};        ///< its C++ type in DiFfRG; empty if none was given. A plain kernel does not use it.
     std::string shared_grid = {}; ///< the label of the grid it shares with others; empty if it is looked up on its own
+    bool differentiable = false;  ///< whether DiFfRG can differentiate the integral with respect to it; then a double
 
     /// @brief Whether all entries agree.
     bool operator==(const KernelArgument &) const = default;

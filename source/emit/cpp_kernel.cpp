@@ -9,8 +9,11 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <ranges>
+#include <set>
 #include <span>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -20,6 +23,7 @@
 #include "emit/kernel_arguments.hpp"
 #include "exceptions.hpp"
 #include "expr/complex_parts.hpp"
+#include "frequency_dependence.hpp"
 #include "lines.hpp"
 #include "separate_parts.hpp"
 #include "theory/theory.hpp"
@@ -40,9 +44,23 @@ namespace FunKit
       return false;
     }
 
-    // In a kernel for DiFfRG, traces with more operations are functions of their own. All traces of a large kernel in
-    // one function do not fit into the registers of a GPU, and the compiler takes minutes and many GB for it.
-    constexpr std::size_t longest_inlined_trace = 500;
+    // In a kernel for DiFfRG, the compiler puts a trace into the function that calls it if it has at most this many
+    // operations, and if all these traces together have not more than the second number. More do not fit into the
+    // registers of a GPU, and the compiler takes minutes and many GB for them. The same holds for what computes a
+    // table.
+    constexpr std::size_t longest_inlined = 500, most_inlined = 5'000;
+
+    // Products of matrices with more operations need so many results at the same time that the order in which a GPU
+    // computes them matters
+    constexpr std::size_t shortest_long_product = 5'000;
+
+    // An output for DiFfRG with more terms is added up term by term, each as soon as its traces are known. Otherwise
+    // the registers would have to hold all traces until the end.
+    constexpr std::size_t longest_sum = 50;
+
+    // With more lookups in a kernel for DiFfRG, they are functions of their own. Finding a position on a grid takes a
+    // logarithm for each of most coordinates.
+    constexpr std::size_t most_inlined_lookups = 100;
 
     // Writes the code of one kernel, whose scalars are in its arguments: for DiFfRG if it has settings for it
     class KernelWriter
@@ -52,6 +70,9 @@ namespace FunKit
           : kernel_(kernel), spec_(spec), theory_(theory), pool_(kernel.scalars), zero_(pool_.number(0)),
             number_type_(spec.diffrg ? spec.diffrg->number : NumberType::Double), number_(cpp_name(number_type_))
       {
+        if (!spec.diffrg) return;
+        for (const KernelArgument &argument : spec.arguments)
+          if (argument.differentiable) differentiable_.push_back(argument.name);
       }
 
       std::string write()
@@ -119,13 +140,59 @@ namespace FunKit
         };
         declare_form("kernel");
         declaration.add(0, "");
-        // Its arguments are those after the variables of integration. They have types, as nvcc fails on auto here.
-        std::vector<std::string> types;
-        const std::vector<Argument> arguments = this->arguments();
-        for (std::size_t i = spec_.frame.loop.size(); i < arguments.size(); ++i)
-          types.push_back(arguments[i].type.substr(0, arguments[i].type.find_last_not_of(' ') + 1));
-        declaration.add(4, specifiers + result_type() + " constant(" + join(types, ", ") + ") { return " +
-                               (several ? result_type() + "()" : "0") + "; }");
+        if (functions.constant)
+          declaration.add(4, declare(*functions.constant));
+        else {
+          // The arguments have types, as nvcc fails on auto here
+          std::vector<std::string> types;
+          for (const Argument &argument : arguments_of_constant())
+            types.push_back(argument.type.substr(0, argument.type.find_last_not_of(' ') + 1));
+          declaration.add(4, template_head() + specifiers + result_type() + " constant(" + join(types, ", ") +
+                                 ") { return " + (several ? result_type() + "()" : "0") + "; }");
+        }
+        if (!frequency().empty()) {
+          declaration.add(0, "");
+          if (const std::string obstacle = not_rational_because(); obstacle.empty()) {
+            declaration.add(4, "// kernel() is a rational function of " + frequency() +
+                                   ", which DiFfRG can sum over with few points");
+            declaration.add(4, "static constexpr bool matsubara_rational = true;");
+          } else
+            declaration.add(4, "// Not matsubara_rational: " + obstacle);
+          if (const std::string obstacle = not_even_because(frequency(), ParityFinder(frequency(), pool_));
+              obstacle.empty()) {
+            declaration.add(4, "// kernel() is even in " + frequency() + ", so DiFfRG computes it only for " +
+                                   frequency() + " >= 0");
+            declaration.add(4, "static constexpr bool matsubara_even = true;");
+          } else
+            declaration.add(4, "// Not matsubara_even: " + obstacle);
+          if (const std::string obstacle = not_cut_off_because(); obstacle.empty()) {
+            declaration.add(4, "// The regulator cuts off kernel() at large " + frequency() +
+                                   ". If it falls off fast enough, DiFfRG leaves out what is beyond.");
+            declaration.add(4, "static constexpr bool matsubara_finite_extent = "
+                               "requires { requires Regulator::cuts_off; };");
+          } else
+            declaration.add(4, "// Not matsubara_finite_extent: " + obstacle);
+          if (!summands_.empty()) {
+            declaration.add(4,
+                            "// kernel() is the sum of kernel_finite_extent(), which the regulator cuts off at large " +
+                                frequency() + ", and kernel_tail().");
+            declaration.add(4,
+                            "// If the regulator falls off fast enough, DiFfRG leaves out what is beyond in the first "
+                            "one.");
+            declaration.add(4, "static constexpr bool matsubara_split = requires { requires Regulator::cuts_off; };");
+            for (const Summand &summand : summands_)
+              declare_form(summand.name);
+          }
+        }
+        if (const std::string phi = angle(); !phi.empty()) {
+          declaration.add(0, "");
+          if (const std::string obstacle = not_even_in_angle_because(phi); obstacle.empty()) {
+            declaration.add(4, "// kernel() is the same for " + phi + " and 2 Pi - " + phi +
+                                   ", so DiFfRG computes it only for " + phi + " from 0 to Pi");
+            declaration.add(4, "static constexpr bool phi_even = true;");
+          } else
+            declaration.add(4, "// Not phi_even: " + obstacle);
+        }
         if (!precomputed_.empty()) {
           declaration.add(0, "");
           declaration.add(4, "// What depends only on the parameters, " + precomputed_name(0) + ", ... of kernel()");
@@ -168,8 +235,9 @@ namespace FunKit
         for (const std::string_view regulator_function : regulator_functions) {
           const std::string name(regulator_function);
           std::vector<std::string> numbers; // what it is called with
-          if (std::ranges::any_of(functions.integrand,
-                                  [&](const Function &function) { return occurs(name, function.body.text()); }))
+          const auto calls_it = [&](const Function &function) { return occurs(name, function.body.text()); };
+          if (std::ranges::any_of(functions.integrand, calls_it) ||
+              (functions.constant && calls_it(*functions.constant)))
             numbers.push_back(number_);
           if (occurs(name, precompute.body.text()) && (numbers.empty() || number_ != "double"))
             numbers.push_back("double");
@@ -205,6 +273,10 @@ namespace FunKit
           if (&function != &functions.integrand.front()) implementation.add(0, "");
           implement(function);
         }
+        if (functions.constant) {
+          implementation.add(0, "");
+          implement(*functions.constant);
+        }
         if (functions.fill_table) {
           implementation.add(0, "");
           implement(*functions.fill_table);
@@ -223,7 +295,13 @@ namespace FunKit
         std::vector<std::string> outputs;
         for (const KernelOutput &output : kernel_.outputs)
           outputs.push_back(output.name);
-        return {declaration.text(), implementation.text(), precomputed_.size(), std::move(outputs)};
+        bool long_products = false;
+        for (std::size_t i = 0; i < traces_.size(); ++i) {
+          const bool in_map = kernel_.tables.empty() || !kernel_.tables[i];
+          long_products = long_products || (in_map && kernel_.traces[i].matrix_products &&
+                                            traces_[i].operations > shortest_long_product);
+        }
+        return {declaration.text(), implementation.text(), precomputed_.size(), std::move(outputs), long_products};
       }
 
     private:
@@ -239,6 +317,7 @@ namespace FunKit
         std::vector<std::string> parameters;
         Lines body;
         std::string template_head = {}; // e.g. "template <int n> "
+        std::size_t operations = 0;     // about how many it has
         bool inlined = true;            // for DiFfRG: whether the compiler puts it into the functions that call it
 
         std::string specifiers() const
@@ -266,21 +345,45 @@ namespace FunKit
       const ScalarId zero_;
       const NumberType number_type_;
       const std::string number_; // its name in C++
+      // The arguments that DiFfRG can differentiate with respect to. They have the type D_, a double or a number with
+      // derivatives, as has all that depends on them.
+      std::vector<std::string> differentiable_;
+      std::unordered_map<ScalarId, bool> has_derivatives_; // whether a scalar depends on them
 
-      std::vector<std::vector<ComplexParts>> coefficients_; // per output, per term
-      bool complex_ = false;                                // whether an output has an imaginary part
-      std::vector<TraceFunction> traces_;                   // per trace
-      std::vector<ComplexParts> results_;                   // of the traces: symbols re_1, im_1, ..., or numbers
-      std::vector<std::string> numbers_;                    // definitions of the numbers that are no Rational
-      bool returns_array_ = false;                          // whether a trace has both parts
-      std::vector<ComplexParts> outputs_;                   // in terms of the results
-      std::vector<ScalarId> precomputed_;                   // for DiFfRG: what depends only on the arguments
-      std::vector<ScalarId> pre_;                           // for DiFfRG: what depends on one momentum besides these
-      std::vector<ScalarId> split_;                         // for DiFfRG: what the innermost integral does not change
-      std::vector<std::optional<TableFunctions>> tables_;   // for DiFfRG: per trace, if it has one
-      std::size_t table_size_ = 0;                          // the coefficients of all traces
+      std::vector<std::vector<ComplexParts>> coefficients_;      // per output, per term
+      bool complex_ = false;                                     // whether an output has an imaginary part
+      std::vector<TraceFunction> traces_;                        // per trace
+      std::vector<ComplexParts> results_;                        // of the traces: symbols re_1, im_1, ..., or numbers
+      std::vector<std::pair<std::string, std::string>> numbers_; // those that are no Rational: name and definition
+      bool returns_array_ = false;                               // whether a trace has both parts
+      std::vector<ComplexParts> outputs_;                        // in terms of the results
+      std::set<std::string> looked_up_;   // for DiFfRG: the interpolators that are looked up by functions of their own
+      std::vector<ScalarId> precomputed_; // for DiFfRG: what depends only on the arguments
+      std::vector<ScalarId> pre_;         // for DiFfRG: what depends on one momentum besides these
+      std::vector<ScalarId> split_;       // for DiFfRG: what the innermost integral does not change
+      std::vector<std::optional<TableFunctions>> tables_; // for DiFfRG: per trace, if it has one
+      std::size_t table_size_ = 0;                        // the coefficients of all traces
 
       static bool vanishes(const TraceFunction::Part &part) { return !part.computed && part.number == 0; }
+      static bool has_both_parts(const TraceFunction &trace) { return trace.real.computed && trace.imaginary.computed; }
+
+      // Whether a scalar depends on a differentiable argument
+      bool has_derivatives(ScalarId scalar)
+      {
+        if (differentiable_.empty()) return false;
+        if (const auto it = has_derivatives_.find(scalar); it != has_derivatives_.end()) return it->second;
+        const ScalarNode node = pool_.node(scalar);
+        const bool result = (node.kind == ScalarKind::Symbol &&
+                             std::ranges::find(differentiable_, pool_.name(node)) != differentiable_.end()) ||
+                            std::ranges::any_of(node.args, [&](ScalarId part) { return has_derivatives(part); });
+        if (result && node.kind == ScalarKind::Call && !builtin_functions().contains(pool_.name(node)))
+          throw InputError(pool_.to_text(scalar) + " depends on a 'differentiable' argument, but the derivatives of " +
+                           pool_.name(node) + " are not known.");
+        return has_derivatives_.emplace(scalar, result).first->second;
+      }
+
+      // In front of a function with the arguments of the kernel
+      std::string template_head() const { return differentiable_.empty() ? "" : "template <typename D_> "; }
 
       void split_coefficients()
       {
@@ -291,12 +394,12 @@ namespace FunKit
         }
       }
 
-      // Calls visit(parts of the coefficient, position of the trace) for each term of the outputs
+      // Calls visit(parts of the coefficient, term) for each term of the outputs
       template <class Visit> void for_each_term(const Visit &visit) const
       {
         for (std::size_t o = 0; o < coefficients_.size(); ++o)
           for (std::size_t t = 0; t < coefficients_[o].size(); ++t)
-            visit(coefficients_[o][t], kernel_.outputs[o].terms[t].trace);
+            visit(coefficients_[o][t], kernel_.outputs[o].terms[t]);
       }
 
       void write_traces()
@@ -307,25 +410,28 @@ namespace FunKit
                              ", which is not supported.");
 
         const auto write = [&](std::size_t trace, bool real, bool imaginary) {
-          return write_trace(kernel_.traces[trace], kernel_.inputs, real, imaginary, pool_, number_type_);
+          return write_trace(kernel_.traces[trace], kernel_.inputs, real, imaginary, pool_, number_type_,
+                             !differentiable_.empty());
         };
         std::vector<TraceFunction> complete;
         for (std::size_t i = 0; i < kernel_.traces.size(); ++i)
           complete.push_back(write(i, true, true));
-        for_each_term([&](const ComplexParts &coefficient, PosIdx trace) {
-          complex_ = complex_ || (coefficient.real != zero_ && !vanishes(complete.at(trace).imaginary)) ||
-                     (coefficient.imaginary != zero_ && !vanishes(complete.at(trace).real));
+        for_each_term([&](const ComplexParts &coefficient, const KernelOutput::Term &term) {
+          complex_ = complex_ ||
+                     (!term.real_part && ((coefficient.real != zero_ && !vanishes(complete.at(term.trace).imaginary)) ||
+                                          (coefficient.imaginary != zero_ && !vanishes(complete.at(term.trace).real))));
         });
 
         // Only the parts that enter the outputs
         std::vector<char> real(complete.size(), 0), imaginary(complete.size(), 0);
-        for_each_term([&](const ComplexParts &coefficient, PosIdx trace) {
-          if (coefficient.real != zero_ || complex_) real[trace] = 1;
-          if (coefficient.imaginary != zero_ || complex_) imaginary[trace] = 1;
+        for_each_term([&](const ComplexParts &coefficient, const KernelOutput::Term &term) {
+          const bool both = complex_ && !term.real_part;
+          if (coefficient.real != zero_ || both) real[term.trace] = 1;
+          if (coefficient.imaginary != zero_ || both) imaginary[term.trace] = 1;
         });
         for (std::size_t i = 0; i < complete.size(); ++i) {
           const TraceFunction &function = traces_.emplace_back(write(i, real[i], imaginary[i]));
-          returns_array_ = returns_array_ || (function.real.computed && function.imaginary.computed);
+          returns_array_ = returns_array_ || has_both_parts(function);
           const std::string number = std::to_string(i + 1);
           const ScalarId real_part = result(function.real, "re_" + number);
           results_.push_back({real_part, result(function.imaginary, "im_" + number)});
@@ -339,22 +445,26 @@ namespace FunKit
           constexpr double exact = 9007199254740992; // 2^53
           if (part.number == std::trunc(part.number) && std::abs(part.number) < exact)
             return pool_.number(static_cast<std::int64_t>(part.number));
-          numbers_.push_back("const " + number_ + " " + name + " = " + cpp_number(part.number, number_type_) + ";");
+          numbers_.emplace_back(name, "const " + number_ + " " + name + " = " +
+                                          cpp_constant(part.number, number_type_).text + ";");
         }
         return pool_.symbol(name);
       }
 
-      std::vector<ComplexParts> output_sums()
+      // The outputs, or the terms of them with some of the traces only
+      template <class IsIncluded> std::vector<ComplexParts> output_sums(const IsIncluded &is_included)
       {
         std::vector<ComplexParts> sums;
         const ScalarId minus = pool_.number(-1);
         for (std::size_t o = 0; o < coefficients_.size(); ++o) {
           std::vector<ScalarId> real, imaginary;
           for (std::size_t t = 0; t < coefficients_[o].size(); ++t) {
-            const ComplexParts &a = coefficients_[o][t], &b = results_[kernel_.outputs[o].terms[t].trace];
+            const KernelOutput::Term &term = kernel_.outputs[o].terms[t];
+            if (!is_included(term.trace)) continue;
+            const ComplexParts &a = coefficients_[o][t], &b = results_[term.trace];
             real.push_back(pool_.mul(a.real, b.real));
             real.push_back(pool_.mul({minus, a.imaginary, b.imaginary}));
-            if (!complex_) continue;
+            if (!complex_ || term.real_part) continue;
             imaginary.push_back(pool_.mul(a.real, b.imaginary));
             imaginary.push_back(pool_.mul(a.imaginary, b.real));
           }
@@ -369,15 +479,126 @@ namespace FunKit
         return std::string(precomputed_prefix) + std::to_string(i + 1);
       }
 
-      // The Matsubara frequency, which DiFfRG sums over last; empty in the vacuum
-      std::string frequency() const { return theory_.spacetime.heat_bath ? spec_.frame.loop.back() : ""; }
+      // The Matsubara frequency, which DiFfRG sums over last; empty in the vacuum. The last variable is another one,
+      // such as an angle, if a spatial component depends on it.
+      std::string frequency() const
+      {
+        const std::string &last = spec_.frame.loop.back();
+        const auto in_space = [&](const Frame::Entry &momentum) {
+          return std::ranges::any_of(momentum.components | std::views::drop(1),
+                                     [&](ScalarId component) { return occurs(last, theory_.pool.to_text(component)); });
+        };
+        return theory_.spacetime.heat_bath && std::ranges::none_of(spec_.frame.momenta, in_space) ? last : "";
+      }
 
-      // Finds what DiFfRG can compute once for many points, and names it in the scalars
-      void separate(std::vector<ScalarId> &scalars)
+      // The azimuthal angle, from 0 to 2 Pi, that is the last variable besides the frequency; empty if that variable is
+      // another one, such as a cosine
+      std::string angle() const
+      {
+        const std::vector<std::string> &loop = spec_.frame.loop;
+        const std::size_t in_space = loop.size() - (frequency().empty() ? 0 : 1);
+        if (in_space == 0) return "";
+        const std::string &last = loop[in_space - 1];
+        const auto has_cosine = [&](const Frame::Entry &momentum) {
+          return std::ranges::any_of(momentum.components, [&](ScalarId component) {
+            return theory_.pool.to_text(component).find("Cos[" + last + "]") != std::string::npos;
+          });
+        };
+        return std::ranges::any_of(spec_.frame.momenta, has_cosine) ? last : "";
+      }
+
+      // Why DiFfRG cannot treat the kernel as a rational function of the frequency w with poles near w = i E, where E
+      // is the energy of a line; empty if it can. Parameters that are added to w, such as Pi T, must be of order T.
+      std::string not_rational_because() const
+      {
+        const std::vector<std::string> &external = spec_.frame.external;
+        for (const auto &[momentum, components] : spec_.frame.momenta) {
+          const std::string component = theory_.pool.to_text(components.front());
+          const auto shift =
+              std::ranges::find_if(external, [&](const std::string &name) { return occurs(name, component); });
+          if (shift != external.end())
+            return "the frequency of " + momentum + " depends on " + *shift + ", which shifts the poles";
+        }
+        std::vector<ScalarId> scalars;
+        for (const TraceFunction &trace : traces_)
+          scalars.insert(scalars.end(), trace.arguments.begin(), trace.arguments.end());
+        for (const ComplexParts &output : outputs_)
+          scalars.push_back(output.real);
+        const std::optional<ScalarId> part = irrational_part(scalars, frequency(), pool_);
+        return part ? "it contains " + pool_.to_text(*part) : "";
+      }
+
+      // Why kernel() is not known to be the same for an angle phi and 2 Pi - phi; empty if it is
+      std::string not_even_in_angle_because(const std::string &phi) const
+      {
+        const ScalarId angle = pool_.symbol(phi);
+        ParityFinder parities(phi, pool_);
+        parities.set(pool_.call("Cos", {angle}), Parity::Even);
+        parities.set(pool_.call("Sin", {angle}), Parity::Odd);
+        parities.set(angle, Parity::Neither); // phi^2 is even, but not periodic
+        return not_even_because(phi, std::move(parities));
+      }
+
+      // Why kernel() is not known to be even in a variable; empty if it is
+      std::string not_even_because(const std::string &variable, ParityFinder parities) const
+      {
+        const std::string in_variable = " in " + variable, neither = " is neither even nor odd" + in_variable;
+        std::string trace_that_is_neither;
+        for (std::size_t i = 0; i < traces_.size(); ++i) {
+          const TraceResult &trace = kernel_.traces[i];
+          const std::vector<Parity> operations = parities.of(trace, kernel_.inputs);
+          const auto set = [&](const TraceFunction::Part &part, std::optional<PosIdx> operation, ScalarId result) {
+            if (!part.computed) return;
+            const Parity parity = operations.at(operation.value());
+            parities.set(result, parity);
+            if (parity == Parity::Neither && trace_that_is_neither.empty())
+              trace_that_is_neither = "trace_" + std::to_string(i + 1) + "()";
+          };
+          set(traces_[i].real, trace.real, results_[i].real);
+          set(traces_[i].imaginary, trace.imaginary, results_[i].imaginary);
+        }
+        const auto obstacle = [&](const std::vector<ComplexParts> &outputs) -> std::string {
+          for (std::size_t o = 0; o < outputs.size(); ++o) {
+            const Parity parity = parities.of(outputs[o].real);
+            if (parity == Parity::Odd) return "'" + kernel_.outputs[o].name + "' is odd" + in_variable;
+            if (parity != Parity::Neither) continue;
+            if (parities.mixed()) return pool_.to_text(*parities.mixed()) + neither;
+            if (!trace_that_is_neither.empty()) return trace_that_is_neither + neither;
+            return variable + " is not only in Cos[" + variable + "] and Sin[" + variable + "]"; // an angle
+          }
+          return "";
+        };
+        if (summands_.empty()) return obstacle(outputs_);
+        for (const Summand &summand : summands_)
+          if (std::string of_summand = obstacle(summand.outputs); !of_summand.empty()) return of_summand;
+        return "";
+      }
+
+      // Why a regulator may not cut off kernel() at large frequencies; empty if it does
+      std::string not_cut_off_because() const
+      {
+        std::vector<ScalarId> scalars = kernel_.inputs;
+        for (std::size_t o = 0; o < outputs_.size(); ++o) {
+          for (std::size_t t = 0; t < coefficients_[o].size(); ++t) {
+            const auto &[real, imaginary] = coefficients_[o][t];
+            if (!is_cut_off(real, frequency(), pool_) || !is_cut_off(imaginary, frequency(), pool_))
+              return "no regulator cuts off the factor of trace_" +
+                     std::to_string(kernel_.outputs[o].terms[t].trace + 1) + "() in '" + kernel_.outputs[o].name +
+                     "' at large " + frequency();
+          }
+          scalars.push_back(outputs_[o].real);
+        }
+        const std::optional<ScalarId> part = fast_growing_part(scalars, frequency(), pool_);
+        return part ? pool_.to_text(*part) + " may outgrow the regulator" : "";
+      }
+
+      // Finds what DiFfRG can compute once for many points, and names it in the scalars. It keeps only parameters for
+      // those from position `with_pre` on.
+      void separate(std::vector<ScalarId> &scalars, std::size_t with_pre)
       {
         const auto &loop = spec_.frame.loop, &external = spec_.frame.external;
         const auto without = [&](const auto &is_variable, std::string_view prefix, WorthNaming worth) {
-          std::vector<std::string> variables;
+          std::vector<std::string> variables = differentiable_;
           for (std::size_t i = 1; i <= traces_.size(); ++i)
             for (const std::string part : {"re_", "im_"})
               variables.push_back(part + std::to_string(i));
@@ -391,16 +612,20 @@ namespace FunKit
         };
         name_parts(without([](const std::string &) { return true; }, precomputed_prefix, WorthNaming::Operations),
                    precomputed_);
+        const std::vector<ScalarId> without_pre(scalars.begin() + static_cast<std::ptrdiff_t>(with_pre), scalars.end());
+        scalars.resize(with_pre);
         name_parts(without([&](const std::string &name) { return name != loop.front() && name != frequency(); }, "pre_",
                            WorthNaming::Functions),
                    pre_);
         // DiFfRG splits only an integrand with a pre()
-        if (pre_.empty() || !frequency().empty() || loop.size() == 1) return;
-        // The values of split() take registers on a GPU, which costs more than a regulator, but less than a lookup
-        SeparatedParts split =
-            without([&](const std::string &name) { return name == loop.back(); }, "split_", WorthNaming::Functions);
-        if (std::ranges::any_of(split.parts, [&](ScalarId part) { return has_lookup(part); }))
-          name_parts(std::move(split), split_);
+        if (!pre_.empty() && frequency().empty() && loop.size() > 1) {
+          // The values of split() take registers on a GPU, which costs more than a regulator, but less than a lookup
+          SeparatedParts split =
+              without([&](const std::string &name) { return name == loop.back(); }, "split_", WorthNaming::Functions);
+          if (std::ranges::any_of(split.parts, [&](ScalarId part) { return has_lookup(part); }))
+            name_parts(std::move(split), split_);
+        }
+        scalars.insert(scalars.end(), without_pre.begin(), without_pre.end());
       }
 
       // Whether a scalar contains an interpolator
@@ -429,15 +654,64 @@ namespace FunKit
         std::string function;                 // empty if the trace is a number
         std::string first = {};               // the first arguments
         std::vector<ScalarId> arguments = {}; // the others
+        // For a trace from a table that has a limit: what is called beyond it, see TraceFromTable::limited_inverses
+        std::string beyond_limit = {}; // empty without a limit
+        std::vector<ScalarId> arguments_beyond = {};
+        std::vector<ScalarId> inverses = {};
+        std::string above_limit = {}; // the rest of the condition for such an inverse, e.g. " * L * L > 100"
+        bool has_derivatives = false; // whether the trace depends on a differentiable argument
+
+        // What the call needs, in this order
+        std::vector<ScalarId> scalars() const
+        {
+          std::vector<ScalarId> all = arguments;
+          all.insert(all.end(), arguments_beyond.begin(), arguments_beyond.end());
+          all.insert(all.end(), inverses.begin(), inverses.end());
+          return all;
+        }
       };
 
+      // A part of kernel() that DiFfRG sums up separately over the frequency
+      struct Summand {
+        std::string name;                  // of its function
+        std::vector<Call> calls;           // per trace; those of the other part are empty
+        std::vector<ComplexParts> outputs; // in terms of the results
+      };
+      std::vector<Summand> summands_; // none if kernel() is not split
+
+      // Splits kernel() into the traces whose terms are all cut off by a regulator at large frequencies, and the
+      // others. A trace that both would need is computed with the others only.
+      void split_by_cutoff(const std::vector<Call> &calls)
+      {
+        if (frequency().empty()) return;
+        std::vector<char> cut_off(traces_.size(), 1);
+        for_each_term([&](const ComplexParts &coefficient, const KernelOutput::Term &term) {
+          std::vector<ScalarId> factors = traces_[term.trace].arguments;
+          for (const ScalarId part : {coefficient.real, coefficient.imaginary}) {
+            if (!is_cut_off(part, frequency(), pool_)) cut_off[term.trace] = 0;
+            factors.push_back(part);
+          }
+          if (fast_growing_part(factors, frequency(), pool_)) cut_off[term.trace] = 0;
+        });
+        std::vector<Summand> summands{{"kernel_finite_extent", {}, {}}, {"kernel_tail", {}, {}}};
+        for (Summand &summand : summands) {
+          const char included = &summand == &summands.front();
+          for (std::size_t i = 0; i < calls.size(); ++i)
+            summand.calls.push_back(cut_off[i] == included ? calls[i] : Call{});
+          summand.outputs = output_sums([&](PosIdx trace) { return cut_off[trace] == included; });
+          if (std::ranges::all_of(summand.outputs, [&](const ComplexParts &output) { return output.real == zero_; }))
+            return;
+        }
+        summands_ = std::move(summands);
+      }
+
       // The arguments of all calls, then the outputs
-      std::vector<ScalarId> scalars_of(const std::vector<Call> &calls) const
+      std::vector<ScalarId> scalars_of(const std::vector<Call> &calls, const std::vector<ComplexParts> &outputs) const
       {
         std::vector<ScalarId> scalars;
         for (const Call &call : calls)
-          scalars.insert(scalars.end(), call.arguments.begin(), call.arguments.end());
-        for (const auto &[real, imaginary] : outputs_) {
+          std::ranges::copy(call.scalars(), std::back_inserter(scalars));
+        for (const auto &[real, imaginary] : outputs) {
           scalars.push_back(real);
           if (complex_) scalars.push_back(imaginary);
         }
@@ -454,11 +728,71 @@ namespace FunKit
         return grids;
       }
 
+      // The number of the last trace that a scalar depends on, or 0. `known` has it for the results of the traces.
+      std::size_t last_trace(ScalarId scalar, std::unordered_map<ScalarId, std::size_t> &known) const
+      {
+        if (const auto it = known.find(scalar); it != known.end()) return it->second;
+        std::size_t last = 0;
+        for (const ScalarId argument : pool_.node(scalar).args)
+          last = std::max(last, last_trace(argument, known));
+        return known.emplace(scalar, last).first->second;
+      }
+
+      // A term of a long sum
+      struct Term {
+        std::string sum; // the name of the sum
+        ScalarId value;
+      };
+
+      // Takes the long sums among the outputs apart, which become symbols. The terms at position i depend on trace i
+      // and earlier ones only; traces count from 1.
+      std::vector<std::vector<Term>> take_apart(std::span<ScalarId> outputs) const
+      {
+        std::vector<std::vector<Term>> terms(traces_.size() + 1);
+        if (!spec_.diffrg) return terms;
+        std::unordered_map<ScalarId, std::size_t> last;
+        for (std::size_t i = 0; i < results_.size(); ++i) {
+          if (traces_[i].real.computed) last.emplace(results_[i].real, i + 1);
+          if (traces_[i].imaginary.computed) last.emplace(results_[i].imaginary, i + 1);
+        }
+        for (std::size_t o = 0; o < outputs.size(); ++o) {
+          const ScalarNode node = pool_.node(outputs[o]);
+          if (node.kind != ScalarKind::Add || node.args.size() <= longest_sum) continue;
+          const std::string name = "sum_" + std::to_string(o + 1);
+          const std::vector<ScalarId> values(node.args.begin(), node.args.end());
+          const std::vector<Rational> weights(node.weights.begin(), node.weights.end());
+          if (const ScalarId number = pool_.number(node.number); number != zero_) terms[0].push_back({name, number});
+          for (std::size_t i = 0; i < values.size(); ++i)
+            terms[last_trace(values[i], last)].push_back({name, pool_.mul(pool_.number(weights[i]), values[i])});
+          outputs[o] = pool_.symbol(name);
+        }
+        return terms;
+      }
+
       // The body of a function that returns the outputs: what the traces need, their calls, and the outputs. The
       // scalars are those of scalars_of(), with symbols for what is computed before.
       Lines write_body(const std::vector<Call> &calls, std::span<const ScalarId> scalars) const
       {
-        const CppScalars code = write_scalars(scalars, pool_, number_type_, shared_grids());
+        const std::size_t output_count = outputs_.size() * (complex_ ? 2 : 1);
+        std::vector<ScalarId> outputs(scalars.end() - static_cast<std::ptrdiff_t>(output_count), scalars.end());
+        const std::vector<std::vector<Term>> terms = take_apart(outputs);
+
+        // The scalars in the order in which the code needs them
+        std::vector<ScalarId> ordered;
+        const auto append_terms = [&](std::size_t trace) {
+          for (const Term &term : terms[trace])
+            ordered.push_back(term.value);
+        };
+        append_terms(0);
+        auto argument = scalars.begin();
+        for (std::size_t i = 0; i < calls.size(); ++i) {
+          const auto end = argument + std::ssize(calls[i].scalars());
+          ordered.insert(ordered.end(), argument, end);
+          argument = end;
+          append_terms(i + 1);
+        }
+        ordered.insert(ordered.end(), outputs.begin(), outputs.end());
+        const CppScalars code = write_scalars(ordered, pool_, number_type_, shared_grids(), looked_up_);
 
         Lines lines;
         add_using(lines, code);
@@ -468,21 +802,46 @@ namespace FunKit
           for (; written < end; ++written)
             lines.add(4, code.definitions[written]);
         };
-        for (const std::string &number : numbers_)
-          lines.add(4, number);
+        const auto add_up = [&](std::size_t trace) {
+          for (const Term &term : terms[trace]) {
+            define(code.definitions_needed[next]);
+            lines.add(4, term.sum + " += " + code.expressions[next++] + ";");
+          }
+        };
+        const std::string all = join(code.definitions, " ") + " " + join(code.expressions, " ");
+        for (const auto &[name, definition] : numbers_)
+          if (occurs(name, all)) lines.add(4, definition);
+        for (const ScalarId output : outputs)
+          if (const std::string name = pool_.to_text(output); name.starts_with("sum_"))
+            lines.add(4, (differentiable_.empty() ? number_ : "D_") + " " + name + " = 0;");
+        add_up(0);
         for (std::size_t i = 0; i < calls.size(); ++i) {
           const Call &call = calls[i];
           if (call.function.empty()) continue;
-          const auto first = code.expressions.begin() + static_cast<std::ptrdiff_t>(next);
-          std::vector<std::string> arguments(first, first + std::ssize(call.arguments));
-          next += arguments.size();
-          if (!arguments.empty()) define(code.definitions_needed[next - 1]);
+          const auto next_expressions = [&](const std::vector<ScalarId> &of) {
+            const auto first = code.expressions.begin() + static_cast<std::ptrdiff_t>(next);
+            next += of.size();
+            if (!of.empty()) define(code.definitions_needed[next - 1]);
+            return std::vector<std::string>(first, first + std::ssize(of));
+          };
+          std::vector<std::string> arguments = next_expressions(call.arguments);
           if (!call.first.empty()) arguments.insert(arguments.begin(), call.first);
-          const bool real = traces_[i].real.computed, imaginary = traces_[i].imaginary.computed;
+          std::string value = call.function + "(" + join(arguments, ", ") + ")";
+          if (!call.beyond_limit.empty()) {
+            const std::string beyond =
+                call.beyond_limit + "(" + join(next_expressions(call.arguments_beyond), ", ") + ")";
+            const std::string condition =
+                join(next_expressions(call.inverses), " || ",
+                     [&](const std::string &inverse) { return "(" + inverse + ")" + call.above_limit; });
+            value = condition + " ? " + beyond + " : " + value;
+          }
           const std::string number = std::to_string(i + 1);
-          const std::string left = real && imaginary ? "auto [re_" + number + ", im_" + number + "]"
-                                                     : number_ + (real ? " re_" : " im_") + number;
-          lines.add(4, "const " + left + " = " + call.function + "(" + join(arguments, ", ") + ");");
+          const std::string left = has_both_parts(traces_[i])
+                                       ? "auto [re_" + number + ", im_" + number + "]"
+                                       : (calls[i].has_derivatives ? "auto" : number_) +
+                                             (traces_[i].real.computed ? " re_" : " im_") + number;
+          lines.add(4, "const " + left + " = " + value + ";");
+          add_up(i + 1);
         }
         define(code.definitions.size());
 
@@ -492,13 +851,9 @@ namespace FunKit
           if (complex_) value = "std::complex<double>(" + value + ", " + code.expressions[next++] + ")";
           values.push_back(std::move(value));
         }
-        if (values.size() == 1)
-          lines.add(4, "return " + values[0] + ";");
-        else if (spec_.diffrg) {
-          lines.add(4, "return " + result_type() + "(");
-          for (std::size_t o = 0; o < values.size(); ++o)
-            lines.add(8, values[o] + (o + 1 < values.size() ? "," : ");"));
-        } else {
+        if (values.size() == 1 || spec_.diffrg)
+          add_return(lines, values);
+        else {
           const std::string type = complex_ ? "std::complex<double>" : "double";
           lines.add(4, "return std::array<" + type + ", " + std::to_string(values.size()) + ">{");
           for (const std::string &value : values)
@@ -513,6 +868,7 @@ namespace FunKit
       std::string type_for_diffrg(const KernelArgument &argument) const
       {
         const std::string &type = argument.type;
+        if (argument.differentiable) return "const D_ &";
         if (is_number_type(type)) return "const " + number_ + " ";
         return "const kernel_handle_t<" + type + ", " + number_ + "> &";
       }
@@ -544,10 +900,19 @@ namespace FunKit
         return result;
       }
 
+      // Those of constant(): the ones after the variables of integration
+      std::vector<Argument> arguments_of_constant() const
+      {
+        std::vector<Argument> result = arguments();
+        result.erase(result.begin(), result.begin() + std::ssize(spec_.frame.loop));
+        return result;
+      }
+
       // The type that kernel() returns
       std::string result_type() const
       {
         if (!spec_.diffrg) return "auto";
+        if (!differentiable_.empty()) return "D_";
         const std::size_t count = kernel_.outputs.size();
         return count == 1 ? number_ : "MultiValue<" + number_ + ", " + std::to_string(count) + ">";
       }
@@ -555,6 +920,23 @@ namespace FunKit
       static std::string array_type(const std::string &number, const std::vector<ScalarId> &values)
       {
         return "device::array<" + number + ", " + std::to_string(values.size()) + ">";
+      }
+
+      // Adds the functions that look values up, see write_scalars()
+      static void add_lookups(std::vector<Function> &functions)
+      {
+        const auto add = [&](const std::string &name, const std::string &template_head,
+                             const std::vector<std::string> &parameters, const std::string &value) {
+          Function &function =
+              functions.emplace_back(Function{"auto", name, parameters, {}, "template <" + template_head + "> "});
+          function.body.add(4, "return " + value + ";");
+          function.inlined = false;
+        };
+        add("look_up", "typename F, typename... X", {"const F &f", "const X... x"}, "f(x...)");
+        add("look_up_at", "typename F, typename Index", {"const F &f", "const Index &i"}, "f.at(i)");
+        add("position_of", "typename F, typename... X", {"const F &f", "const X... x"}, "f.index(x...)");
+        add("position_moved_along", "std::size_t axis, typename F, typename Index, typename... X",
+            {"const F &f", "const Index &i", "const X... x"}, "index_moved_along<axis>(f, i, x...)");
       }
 
       // The body of a function that returns scalars as an array
@@ -577,9 +959,11 @@ namespace FunKit
       {
         Function function{
             array_type("double", precomputed_), "precompute", {}, return_array(write_scalars(precomputed_, pool_))};
-        for (const auto &[name, type, shared_grid] : spec_.arguments)
-          function.parameters.push_back((occurs(name, function.body.text()) ? "" : "[[maybe_unused]] ") +
-                                        (is_number_type(type) ? "const double " : "const " + type + " &") + name);
+        for (const KernelArgument &argument : spec_.arguments)
+          if (!argument.differentiable)
+            function.parameters.push_back(
+                (occurs(argument.name, function.body.text()) ? "" : "[[maybe_unused]] ") +
+                (is_number_type(argument.type) ? "const double " : "const " + argument.type + " &") + argument.name);
         return function;
       }
 
@@ -587,22 +971,65 @@ namespace FunKit
       Function with_arguments(const std::string &result, const std::string &name, std::vector<Argument> own,
                               Lines body) const
       {
-        Function function{result, name, {}, std::move(body)};
         const std::vector<Argument> others = arguments();
         own.insert(own.end(), others.begin(), others.end());
-        for (const auto &[type, argument] : own)
+        return function_of(own, result, name, std::move(body));
+      }
+
+      // A function with these arguments, among them those of the kernel
+      Function function_of(const std::vector<Argument> &arguments, const std::string &result, const std::string &name,
+                           Lines body) const
+      {
+        Function function{result, name, {}, std::move(body), template_head()};
+        for (const auto &[type, argument] : arguments)
           function.parameters.push_back((occurs(argument, function.body.text()) ? "" : "[[maybe_unused]] ") + type +
                                         argument);
         return function;
       }
 
-      // A function of x_1, x_2, ... after some arguments of its own
-      static Function with_numbers(const std::string &result, const std::string &name, std::vector<std::string> own,
-                                   std::size_t count, const std::string &number, const std::vector<std::string> &body)
+      // constant(): what is added to the integral; none if that is 0
+      std::optional<Function> constant() const
       {
-        Function function{result, name, std::move(own), {}};
-        for (std::size_t x = 1; x <= count; ++x)
-          function.parameters.push_back("const " + number + " x_" + std::to_string(x));
+        if (std::ranges::none_of(kernel_.outputs,
+                                 [](const KernelOutput &output) { return output.constant.has_value(); }))
+          return std::nullopt;
+        std::vector<ScalarId> constants;
+        for (const KernelOutput &output : kernel_.outputs)
+          constants.push_back(output.constant.value_or(zero_));
+        const CppScalars code = write_scalars(constants, pool_, number_type_, shared_grids(), looked_up_);
+        Lines body;
+        add_using(body, code);
+        for (const std::string &definition : code.definitions)
+          body.add(4, definition);
+        add_return(body, code.expressions);
+        return function_of(arguments_of_constant(), result_type(), "constant", std::move(body));
+      }
+
+      // Returns the outputs, given as code, from a function for DiFfRG
+      void add_return(Lines &lines, const std::vector<std::string> &values) const
+      {
+        if (values.size() == 1) {
+          lines.add(4, "return " + values[0] + ";");
+          return;
+        }
+        lines.add(4, "return " + result_type() + "(");
+        for (std::size_t o = 0; o < values.size(); ++o)
+          lines.add(8, values[o] + (o + 1 < values.size() ? "," : ");"));
+      }
+
+      // A function of x_1, x_2, ..., which are these scalars, after some arguments of its own. The result is one of
+      // type `number`, or with derivatives if an argument has them, unless it has another type.
+      Function with_numbers(const std::string &name, std::vector<std::string> own, const std::vector<ScalarId> &scalars,
+                            const std::string &number, const std::vector<std::string> &body,
+                            const std::string &result = {})
+      {
+        const bool with_derivatives =
+            std::ranges::any_of(scalars, [&](ScalarId scalar) { return has_derivatives(scalar); });
+        Function function{!result.empty() ? result : with_derivatives ? "D_" : number, name, std::move(own), {}};
+        if (with_derivatives) function.template_head = "template <typename D_> ";
+        for (std::size_t x = 1; x <= scalars.size(); ++x)
+          function.parameters.push_back("const " + (has_derivatives(scalars[x - 1]) ? "D_ &" : number + " ") + "x_" +
+                                        std::to_string(x));
         for (const std::string &line : body)
           function.body.add(4, line);
         return function;
@@ -611,21 +1038,45 @@ namespace FunKit
       // The functions of the kernel, of which some are only there for DiFfRG
       struct Functions {
         std::vector<Function> integrand;    // kernel(), then its other forms, see add_integrand()
+        std::optional<Function> constant;   // if it does not vanish
         std::optional<Function> fill_table; // tab()
         std::vector<Function> traces;       // what these call
       };
+
+      // Throws if DiFfRG cannot differentiate the kernel
+      void check_derivatives()
+      {
+        if (differentiable_.empty()) return;
+        const std::string what = "with the 'differentiable' argument '" + differentiable_.front() + "', ";
+        if (kernel_.outputs.size() > 1)
+          throw InputError(what + "it must have a single result, not " + std::to_string(kernel_.outputs.size()) + ".");
+        if (number_type_ != NumberType::Double) throw InputError(what + "'number' must be \"double\".");
+        // This throws for functions of them
+        for (const KernelOutput &output : kernel_.outputs) {
+          for (const KernelOutput::Term &term : output.terms)
+            has_derivatives(term.coefficient);
+          if (output.constant) has_derivatives(*output.constant);
+        }
+        for (const ScalarId input : kernel_.inputs)
+          has_derivatives(input);
+      }
 
       Functions write_functions()
       {
         split_coefficients();
         write_traces();
-        outputs_ = output_sums();
-        // The functions of the traces return one number each, as only a complex result needs both parts of a trace
-        if (spec_.diffrg && complex_) {
+        outputs_ = output_sums([](PosIdx) { return true; });
+        if (spec_.diffrg) {
           std::vector<std::string> names;
           for (std::size_t o = 0; o < outputs_.size(); ++o)
-            if (outputs_[o].imaginary != zero_) names.push_back("'" + kernel_.outputs[o].name + "'");
-          throw InputError("its result " + join(names, ", ") + " is complex, which is not supported for DiFfRG.");
+            if (outputs_[o].imaginary != zero_ ||
+                complex_parts(kernel_.outputs[o].constant.value_or(zero_), pool_).imaginary != zero_)
+              names.push_back("'" + kernel_.outputs[o].name + "'");
+          if (!names.empty())
+            throw InputError("its result " + join(names, ", ") +
+                             " is complex, which is not supported for DiFfRG. If only the real part is needed, give "
+                             "it with Re[...] in 'outputs'.");
+          check_derivatives();
         }
 
         std::vector<Call> calls;
@@ -633,42 +1084,86 @@ namespace FunKit
           const TraceFunction &trace = traces_[i];
           const bool computed = trace.real.computed || trace.imaginary.computed;
           calls.push_back({computed ? "trace_" + std::to_string(i + 1) : "", {}, trace.arguments});
+          calls.back().has_derivatives =
+              std::ranges::any_of(trace.arguments, [&](ScalarId argument) { return has_derivatives(argument); });
         }
-        std::vector<ScalarId> scalars = scalars_of(calls);
+        std::vector<ScalarId> scalars = scalars_of(calls, outputs_);
         const std::size_t count = scalars.size(); // of kernel(); those of kernel_tab() follow
         const std::vector<Call> table_calls = write_tables(calls);
         if (!table_calls.empty()) {
-          const std::vector<ScalarId> more = scalars_of(table_calls);
+          const std::vector<ScalarId> more = scalars_of(table_calls, outputs_);
           scalars.insert(scalars.end(), more.begin(), more.end());
         }
-        if (spec_.diffrg) separate(scalars);
+        Functions functions;
+        const std::size_t with_pre = scalars.size();
+        if (spec_.diffrg) {
+          if (write_scalars(scalars, pool_).function_values > most_inlined_lookups) {
+            for (const KernelArgument &argument : spec_.arguments)
+              if (!is_number_type(argument.type)) looked_up_.insert(argument.name);
+            add_lookups(functions.traces);
+          }
+          split_by_cutoff(calls);
+          for (const Summand &summand : summands_) {
+            const std::vector<ScalarId> more = scalars_of(summand.calls, summand.outputs);
+            scalars.insert(scalars.end(), more.begin(), more.end());
+          }
+          separate(scalars, with_pre);
+        }
+
+        // Adds functions that are called by the same one, of which the shortest ones are inlined
+        const auto add_traces = [&](std::vector<Function> added) {
+          std::vector<Function *> by_length;
+          for (Function &function : added)
+            by_length.push_back(&function);
+          std::ranges::stable_sort(by_length, {}, &Function::operations);
+          std::size_t total = 0;
+          for (Function *function : by_length) {
+            total += function->operations;
+            function->inlined = function->operations <= longest_inlined && total <= most_inlined;
+          }
+          std::ranges::move(added, std::back_inserter(functions.traces));
+        };
 
         const std::span<const ScalarId> all(scalars);
-        Functions functions;
         add_integrand(functions.integrand, "", write_body(calls, all.first(count)));
+        std::size_t begin = with_pre;
+        for (const auto &[name, calls_of_summand, outputs] : summands_) {
+          const std::size_t size = scalars_of(calls_of_summand, outputs).size();
+          functions.integrand.push_back(
+              with_arguments(result_type(), name, {}, write_body(calls_of_summand, all.subspan(begin, size))));
+          begin += size;
+        }
+        functions.constant = constant();
+        std::vector<Function> of_traces;
         for (std::size_t i = 0; i < traces_.size(); ++i) {
           const TraceFunction &trace = traces_[i];
           if (calls[i].function.empty()) continue;
-          const bool both = trace.real.computed && trace.imaginary.computed;
-          functions.traces.push_back(with_numbers(both ? "std::array<double, 2>" : number_, calls[i].function, {},
-                                                  trace.arguments.size(), number_, trace.body));
-          functions.traces.back().inlined = trace.operations <= longest_inlined_trace;
+          of_traces.push_back(with_numbers(calls[i].function, {}, trace.arguments, number_, trace.body));
+          if (std::string &result = of_traces.back().result; has_both_parts(trace))
+            result = (spec_.diffrg ? "device" : "std") + ("::array<" + result + ", 2>");
+          of_traces.back().operations = trace.operations;
         }
+        add_traces(std::move(of_traces));
         if (table_calls.empty()) return functions;
 
-        add_integrand(functions.integrand, "_tab", write_body(table_calls, all.subspan(count)));
+        add_integrand(functions.integrand, "_tab", write_body(table_calls, all.subspan(count, with_pre - count)));
         functions.fill_table = fill_table();
         const std::string numbers = "const " + number_ + " ";
+        std::vector<Function> from_table, of_coefficients;
         for (std::size_t i = 0; i < tables_.size(); ++i) {
           if (!tables_[i]) continue;
           std::vector<std::string> own{numbers + "*a", "const std::ptrdiff_t stride", numbers + "l"};
           if (kernel_.lengths->external) own.push_back(numbers + "s");
-          functions.traces.push_back(with_numbers(number_, table_calls[i].function, std::move(own),
-                                                  tables_[i]->trace_arguments.size(), number_, tables_[i]->trace));
-          functions.traces.push_back(
-              with_numbers("void", coefficients_name(i), {"double *out", "const std::size_t stride"},
-                           tables_[i]->coefficient_arguments.size(), "double", tables_[i]->coefficients));
+          from_table.push_back(with_numbers(table_calls[i].function, std::move(own), tables_[i]->trace_arguments,
+                                            number_, tables_[i]->trace));
+          from_table.back().operations = tables_[i]->trace_operations;
+          of_coefficients.push_back(with_numbers(coefficients_name(i), {"double *out", "const std::size_t stride"},
+                                                 tables_[i]->coefficient_arguments, "double", tables_[i]->coefficients,
+                                                 "void"));
+          of_coefficients.back().operations = tables_[i]->coefficient_operations;
         }
+        add_traces(std::move(from_table));
+        add_traces(std::move(of_coefficients));
         Function polynomial{number_,
                             "polynomial",
                             {numbers + "*a", "const std::ptrdiff_t stride", numbers + "r"},
@@ -716,7 +1211,7 @@ namespace FunKit
           return first;
         };
         const auto scalars = [&](const std::vector<ScalarId> &values) {
-          return with_values(return_array(write_scalars(values, pool_, number_type_, shared_grids())));
+          return with_values(return_array(write_scalars(values, pool_, number_type_, shared_grids(), looked_up_)));
         };
 
         add(result, "kernel" + suffix, table,
@@ -778,13 +1273,24 @@ namespace FunKit
         const std::string both_lengths =
             pool_.to_text(lengths.loop) + (lengths.external ? ", " + pool_.to_text(*lengths.external) : "");
         for (std::size_t i = 0; i < calls.size(); ++i) {
-          if (!kernel_.tables[i] || calls[i].function.empty()) continue;
+          // The functions with a table return one number
+          if (!kernel_.tables[i] || calls[i].function.empty() || has_both_parts(traces_[i])) continue;
           const TableFunctions &table = tables_[i].emplace(write_table_functions(
               *kernel_.tables[i], traces_[i].imaginary.computed, lengths, kernel_.inputs, pool_, number_type_));
-          calls[i] = {calls[i].function + "_tab",
+          const Call without_table = calls[i];
+          calls[i] = {without_table.function + "_tab",
                       "tab_row + " + std::to_string(table_size_) +
                           " * tab_stride, static_cast<std::ptrdiff_t>(tab_stride), " + both_lengths,
                       table.trace_arguments};
+          calls[i].has_derivatives = without_table.has_derivatives;
+          if (const auto &limited = kernel_.tables[i]->limited_inverses; !limited.empty()) {
+            const std::string loop = pool_.to_text(lengths.loop);
+            calls[i].beyond_limit = without_table.function;
+            calls[i].arguments_beyond = without_table.arguments;
+            for (const PosIdx inverse : limited)
+              calls[i].inverses.push_back(kernel_.inputs.at(inverse));
+            calls[i].above_limit = " * " + loop + " * " + loop + " > " + std::to_string(kernel_.tables[i]->limit);
+          }
           table_size_ += table.entries;
         }
         return table_size_ == 0 ? std::vector<Call>{} : calls;

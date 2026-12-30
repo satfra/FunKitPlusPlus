@@ -60,19 +60,24 @@ namespace FunKit::input
       return entry;
     }
 
-    // Removes the first table with the 'name' of `entry` from the list `tree` has at `key`; returns whether there is
-    // one
-    bool remove_named(json &tree, const std::string &key, const json &entry)
+    // Removes the first table with this name from the list `tree` has at `key`, also a kernel from the equations.
+    // Returns whether there is one.
+    bool remove_named(json &tree, const std::string &key, const json &name)
     {
-      if (!tree.contains(key) || !tree.at(key).is_array() || !entry.is_object() || !entry.contains("name"))
-        return false;
-      json &list = tree.at(key);
-      const auto at = std::ranges::find_if(list, [&](const json &other) {
-        return other.is_object() && other.contains("name") && other.at("name") == entry.at("name");
-      });
-      if (at == list.end()) return false;
-      list.erase(at);
-      return true;
+      if (!tree.is_object()) return false;
+      if (tree.contains(key) && tree.at(key).is_array()) {
+        json &list = tree.at(key);
+        const auto at = std::ranges::find_if(list, [&](const json &other) {
+          return other.is_object() && other.contains("name") && other.at("name") == name;
+        });
+        if (at != list.end()) {
+          list.erase(at);
+          return true;
+        }
+      }
+      return key == "kernel" && tree.contains("equation") && tree.at("equation").is_array() &&
+             std::ranges::any_of(tree.at("equation"),
+                                 [&](json &equation) { return remove_named(equation, key, name); });
     }
 
     // Removes this entry of a tree that has it
@@ -141,6 +146,7 @@ namespace FunKit::input
           for (json &entry : tree.at("search_paths"))
             if (entry.is_string()) entry = fs::absolute(from_file(name, entry.get<std::string>())).string();
 
+        remove_replaced(tree, included);
         std::vector<std::string> root;
         merge(result_.merged, tree, root, name, included);
         included.insert(result_.files.size());
@@ -149,13 +155,33 @@ namespace FunKit::input
         return included;
       }
 
+      // Removes the equations and kernels of the files at `included` whose names this one gives too
+      void remove_replaced(const json &tree, const Positions &included)
+      {
+        for (const std::string key : {"equation", "kernel"}) {
+          if (!tree.contains(key) || !tree.at(key).is_array()) continue;
+          for (const json &entry : tree.at(key)) {
+            if (!entry.is_object() || !entry.contains("name")) continue;
+            for (const std::size_t i : included)
+              if (remove_named(result_.files[i].entries, key, entry.at("name")))
+                remove_named(result_.merged, key, entry.at("name"));
+          }
+        }
+      }
+
+      // Whether the table at `path` is replaced as a whole: [frame.name], whose lists belong together
+      static bool is_definition(const std::vector<std::string> &path)
+      {
+        return path.size() == 2 && path.front() == "frame";
+      }
+
       static std::string kind(const json &value)
       {
         return value.is_object() ? "a table" : value.is_array() ? "a list" : "a value";
       }
 
       // Merges `from`, the table at `path` in the file `name`, into the entries of the files before it. It replaces the
-      // values of the files at `included`, and their equations and kernels of the same name
+      // values of the files at `included`, and their frames of the same name
       void merge(json &into, const json &from, std::vector<std::string> &path, const std::string &name,
                  const Positions &included)
       {
@@ -166,13 +192,9 @@ namespace FunKit::input
           }
           json &existing = into.at(key);
           path.push_back(key);
-          if (existing.is_object() && value.is_object()) {
+          if (existing.is_object() && value.is_object() && !is_definition(path)) {
             merge(existing, value, path, name, included);
           } else if (existing.is_array() && value.is_array()) {
-            if (path == std::vector<std::string>{"equation"} || path == std::vector<std::string>{"kernel"})
-              for (const json &entry : value)
-                for (const std::size_t i : included)
-                  if (remove_named(result_.files[i].entries, path.front(), entry)) remove_named(into, key, entry);
             existing.insert(existing.end(), value.begin(), value.end());
           } else {
             for (std::size_t i = 0; i < result_.files.size(); ++i) {

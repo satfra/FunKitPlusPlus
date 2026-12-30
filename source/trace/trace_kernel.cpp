@@ -7,6 +7,7 @@
 #include <map>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <utility>
 
@@ -16,6 +17,7 @@
 #include "tensor/instantiate.hpp"
 #include "tensor/momentum.hpp"
 #include "theory/theory.hpp"
+#include "trace/cancel_powers.hpp"
 #include "trace/close_diagram.hpp"
 #include "trace/combine_terms.hpp"
 #include "trace/form_traces.hpp"
@@ -491,24 +493,24 @@ namespace FunKit
     class Sum
     {
     public:
-      void add(ScalarId factor, const std::vector<KernelOutput::Term> &terms, ScalarPool &pool)
+      void add(ScalarId factor, const std::vector<KernelOutput::Term> &terms, ScalarPool &pool, bool real_part = false)
       {
-        for (const auto &[coefficient, trace] : terms)
-          parts_[trace].push_back(pool.mul(factor, coefficient));
+        for (const KernelOutput::Term &term : terms)
+          parts_[{term.trace, real_part}].push_back(pool.mul(factor, term.coefficient));
       }
 
       std::vector<KernelOutput::Term> terms(const KernelValues &values, ScalarPool &pool) const
       {
         std::vector<KernelOutput::Term> result;
-        for (const auto &[trace, parts] : parts_) {
+        for (const auto &[product, parts] : parts_) {
           const ScalarId coefficient = values(pool.add(parts));
-          if (coefficient != pool.number(0)) result.push_back({coefficient, trace});
+          if (coefficient != pool.number(0)) result.push_back({coefficient, product.first, product.second});
         }
         return result;
       }
 
     private:
-      std::map<PosIdx, std::vector<ScalarId>> parts_;
+      std::map<std::pair<PosIdx, bool>, std::vector<ScalarId>> parts_; // per trace, and for its real part only
     };
 
     // The derived equation with its scalars in this pool, which has at least those of the theory
@@ -529,12 +531,12 @@ namespace FunKit
       return result;
     }
 
-    // The outputs of these contractions of an equation, for each of them. Their coefficients are in the pool of the
-    // equation, their traces are added to `table`.
-    std::vector<std::vector<KernelOutput>> contract_equation(const Setup &setup, EquationResult &result,
-                                                             const std::vector<PosIdx> &contracts,
-                                                             const KernelSpec &kernel, const FormRunner &form,
-                                                             const std::string &where, TraceTable &table)
+    // The outputs of these contractions of the equation at this position, for each of them; those of elements that the
+    // kernel does not need are empty. Their coefficients are in the pool of the equation, their traces are added to
+    // `table`.
+    std::vector<std::vector<KernelOutput>>
+    contract_equation(const Setup &setup, PosIdx equation, EquationResult &result, const std::vector<PosIdx> &contracts,
+                      const KernelSpec &kernel, const FormRunner &form, const std::string &where, TraceTable &table)
     {
       check_frame(result, kernel.frame, where);
       ScalarPool &pool = result.pool;
@@ -558,7 +560,9 @@ namespace FunKit
         else
           for (const PosIdx element : contract.elements)
             outputs.push_back({contraction, "[" + std::to_string(element + 1) + "]",
-                               contractions.parts(ContractElement{contraction, element})});
+                               kernel.needs({equation, contraction}, element)
+                                   ? contractions.parts(ContractElement{contraction, element})
+                                   : std::vector<Contractions::Part>{}});
       }
 
       // Each product contracted with the diagrams it is needed for, and the group factors of all of them at once
@@ -637,6 +641,29 @@ namespace FunKit
       }
       return results;
     }
+
+    // The outputs that KernelSpec::outputs gives as formulas. `computed` has those of contract_equation(), for each of
+    // KernelSpec::contracts.
+    std::vector<KernelOutput> combine_outputs(const KernelSpec &kernel, std::span<const EquationSpec *const> equations,
+                                              const std::vector<std::vector<KernelOutput>> &computed,
+                                              const KernelValues &values, ScalarPool &pool)
+    {
+      std::vector<KernelOutput> outputs;
+      for (const OutputFormula &formula : kernel.outputs) {
+        Sum sum;
+        for (const auto &[factor, contraction, element, real_part] : formula.integrand) {
+          const std::ptrdiff_t position = std::ranges::find(kernel.contracts, contraction) - kernel.contracts.begin();
+          const std::vector<PosIdx> &elements =
+              equations[static_cast<std::size_t>(position)]->contracts[contraction.contraction].elements;
+          const std::ptrdiff_t k = elements.empty() ? 0 : std::ranges::find(elements, element) - elements.begin();
+          sum.add(factor, computed.at(static_cast<std::size_t>(position)).at(static_cast<std::size_t>(k)).terms, pool,
+                  real_part);
+        }
+        outputs.push_back({formula.name, sum.terms(values, pool)});
+        if (formula.constant) outputs.back().constant = values(*formula.constant);
+      }
+      return outputs;
+    }
   } // namespace
 
   TracedKernel trace_kernel(const Setup &setup, const std::map<PosIdx, EquationResult> &results,
@@ -655,6 +682,7 @@ namespace FunKit
     TraceTable table;
     TracedKernel traced;
     std::vector<std::vector<KernelOutput>> outputs(kernel.contracts.size()); // per contraction of the kernel
+    std::vector<const EquationSpec *> equation_of(kernel.contracts.size());  // also
     for (const PosIdx equation : equations) {
       const EquationResult &derived = results.at(equation);
       EquationResult result = equation == equations.front() ? derived : moved_to(std::move(traced.scalars), derived);
@@ -663,9 +691,10 @@ namespace FunKit
       for (std::size_t i = 0; i < kernel.contracts.size(); ++i)
         if (kernel.contracts[i].equation == equation) {
           positions.push_back(i);
+          equation_of[i] = derived.spec;
           contracts.push_back(kernel.contracts[i].contraction);
         }
-      auto computed = contract_equation(setup, result, contracts, kernel, form, in_equation(equation), table);
+      auto computed = contract_equation(setup, equation, result, contracts, kernel, form, in_equation(equation), table);
       for (std::size_t i = 0; i < positions.size(); ++i) {
         if (several)
           for (KernelOutput &output : computed[i])
@@ -674,8 +703,12 @@ namespace FunKit
       }
       traced.scalars = std::move(result.pool);
     }
-    for (std::vector<KernelOutput> &of_contraction : outputs)
-      std::ranges::move(of_contraction, std::back_inserter(traced.outputs));
+    if (kernel.outputs.empty())
+      for (std::vector<KernelOutput> &of_contraction : outputs)
+        std::ranges::move(of_contraction, std::back_inserter(traced.outputs));
+    else
+      traced.outputs =
+          combine_outputs(kernel, equation_of, outputs, KernelValues(kernel, traced.scalars, where), traced.scalars);
 
     const Theory &theory = *setup.theory;
     if (numtracer) {
@@ -694,6 +727,11 @@ namespace FunKit
     const KernelValues values(kernel, traced.scalars, where);
     for (ScalarId &input : traced.inputs)
       input = values(input);
+    std::set<ScalarId> lengths_and_angles;
+    for (const std::vector<std::string> *names : {&kernel.frame.loop, &kernel.frame.external})
+      for (const std::string &name : *names)
+        lengths_and_angles.insert(traced.scalars.symbol(name));
+    cancel_powers(traced, lengths_and_angles);
     return traced;
   }
 } // namespace FunKit

@@ -52,7 +52,8 @@ namespace FunKit
     /**
      * @brief The scalar an expression stands for, e.g. "ZA[pabs[p1]] sp[p1, p1]".
      * @throws std::runtime_error naming the offending part if the expression uses an unknown name, calls a head
-     * with arguments that fit none of its forms, contains a tensor, or uses a momentum outside a momentum slot.
+     * with arguments that fit none of its forms, contains a tensor other than the frequency vec[p, 0] with a heat bath,
+     * or uses a momentum outside a momentum slot.
      */
     ScalarId scalar(const Ast &expression);
     /**
@@ -64,7 +65,7 @@ namespace FunKit
      * through the slots they share, and a group named in front selects that group's form. Other labels are dummies
      * and must appear exactly twice in a term. A slot may hold a component number instead of a label: 0 in a Lorentz
      * slot with a heat bath, 1..dim in a slot of an explicit group. Tensors with a definition, such as transProj,
-     * are kept.
+     * are kept. The frequency vec[p, 0] is a scalar inside powers and functions.
      * @throws std::runtime_error naming the offending part if a call fits no form or several (when the labels do not
      * determine the group, name it in front), a label appears too often or too rarely, a term lacks a free label, a
      * tensor is raised to a power or sits inside a scalar function, or for the errors of scalar().
@@ -100,6 +101,8 @@ namespace FunKit
     };
     std::vector<Monomial> monomials_of(const Ast &node);
     bool contains_tensor(const Ast &node) const;
+    bool is_frequency(const Ast &node) const;           // whether it is vec[p, 0] with a heat bath
+    bool is_scalar(const Ast &node) const;              // whether it contains no tensors besides frequencies
     const Head *find_head(std::string_view name) const; // of the context or the theory; null if there is none
     class TermBuilder;                                  // makes the term of a monomial, see elaborate_term.cpp
     TensorTerm term_of(const Monomial &monomial);

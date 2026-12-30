@@ -18,8 +18,8 @@ namespace FunKit
    * - expr: the contraction, "<contract>".
    *
    * Elements count from 1. With several equations, "<equation>." is in front of these names. The results include
-   * ContractSpec::prefactor, but not ContractSpec::sign. The symbols in KernelSpec::values are replaced by their
-   * numbers.
+   * ContractSpec::prefactor, but not ContractSpec::sign. With KernelSpec::outputs, the outputs are these formulas
+   * instead. The symbols in KernelSpec::values are replaced by their numbers.
    *
    * With the backend FORM, the scalars are in the momenta of the diagrams; the frame's components are not put in. With
    * NumTracer they are partly in the variables of the frame, so the results hold only for its momenta. The Gram

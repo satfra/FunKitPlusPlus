@@ -108,11 +108,15 @@ namespace FunKit
           if (at(pos) == '.') fail(source, start, "malformed number");
           tokens.push_back({kind, std::string(source.substr(start, pos - start)), start});
         } else if (is_symbol_start(c)) {
-          while (is_symbol_char(at(pos)))
+          bool dotted = false;
+          while (is_symbol_char(at(pos)) || (at(pos) == '.' && is_symbol_start(at(pos + 1)))) {
+            dotted = dotted || at(pos) == '.';
             ++pos;
+          }
           Tok kind = Tok::Symbol;
           std::string name(source.substr(start, pos - start));
           if (at(pos) == '_') {
+            if (dotted) fail(source, start, "the name of a pattern has no '.'");
             ++pos;
             if (at(pos) == '_' || is_symbol_char(at(pos)))
               fail(source, start, "only plain patterns such as x_ are supported");
@@ -387,7 +391,7 @@ namespace FunKit
   bool is_symbol_name(std::string_view text)
   {
     try {
-      return parse_expr(text).kind == AstKind::Symbol;
+      return text.find('.') == std::string_view::npos && parse_expr(text).kind == AstKind::Symbol;
     } catch (const ParseError &) {
       return false;
     }

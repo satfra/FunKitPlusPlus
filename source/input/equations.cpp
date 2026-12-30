@@ -393,12 +393,14 @@ namespace FunKit::input
         if (std::ranges::find(sets, set) != sets.end()) throw InputError("'rules' names '" + set + "' twice.");
         sets.push_back(set);
       }
-      for (const Rule &rule : rules)
-        for (const PosIdx other : theory.rules.find(rule.object, rule.fields, sets))
-          if (&rules[other] > &rule && !rule.set.empty() && rules[other].conditions == rule.conditions &&
-              std::ranges::find(sets, rule.set) != sets.end())
-            throw InputError(rule.place + " and " + rules[other].place +
-                             " are for the same object, fields and momenta; list only one of their sets.");
+      for (const Rule &rule : rules) {
+        const std::vector<PosIdx> found = theory.rules.find(rule.object, rule.fields, {sets});
+        for (auto a = found.begin(); a != found.end(); ++a)
+          for (auto b = a + 1; b != found.end(); ++b)
+            if (rules[*a].conditions == rules[*b].conditions)
+              throw InputError(rules[*a].place + " and " + rules[*b].place +
+                               " are for the same object, fields and momenta; list only one of their sets.");
+      }
       return sets;
     }
 

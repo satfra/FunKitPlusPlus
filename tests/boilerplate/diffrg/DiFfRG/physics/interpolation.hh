@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <stdexcept>
 
+#define KOKKOS_FUNCTION
 #define KOKKOS_INLINE_FUNCTION inline
 
 namespace Kokkos

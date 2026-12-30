@@ -45,8 +45,8 @@ namespace FunKit
     std::vector<ScalarId> values;
     for (const std::vector<KernelOutput::Term> &sum : sums) {
       std::vector<ScalarId> parts;
-      for (const auto &[coefficient, trace] : sum)
-        parts.push_back(pool.mul(coefficient, traces[trace]));
+      for (const KernelOutput::Term &term : sum)
+        parts.push_back(pool.mul(term.coefficient, traces[term.trace]));
       values.push_back(pool.add(parts));
     }
     return values;

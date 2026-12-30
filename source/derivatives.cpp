@@ -1,6 +1,7 @@
 #include "derivatives.hpp"
 
 #include <algorithm>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -59,13 +60,22 @@ namespace FunKit
       return result;
     }
 
-    // d/dPhi^a Phi^b = gamma_a^b
-    FTerm derivative_of_field(const FTerm &term, Idx fdop_idx)
+    // d/dPhi^a Phi^b = gamma_a^b and d/dPhi^a Phi_b = gamma_{ab}
+    FTerm derivative_of_field(const Setup &setup, const FTerm &term, Idx fdop_idx)
     {
       const LegT a = term[fdop_idx].legs[0];
       const LegT b = term[fdop_idx + 1].legs[0];
       assert_index(a);
-      assert_upper_index(b);
+      assert_index(b);
+      if (b.second < 0 && (b.first == AnyField || setup.has_partner(b.first))) {
+        const std::string field = setup.idx_to_field(b.first);
+        const std::string partner = b.first == AnyField ? field : setup.idx_to_field(setup.partner_field(b.first));
+        throw InputError("The derivative of the field '" + field +
+                         "' with a lower index is ambiguous: lowering an index exchanges a field and its partner, and "
+                         "the name does not show which of the two is meant. Use an upper index and the metric instead, "
+                         "as in gamma[" +
+                         partner + "[-a], " + field + "[-b]] Field[" + field + "[b]].");
+      }
 
       FTerm result;
       result.value = term.value;
@@ -116,7 +126,7 @@ namespace FunKit
     }
 
     if (object.type == ObjectType::Propagator) return derivative_of_propagator(setup, term, fdop_idx, options);
-    if (object.type == ObjectType::Field) return derivative_of_field(term, fdop_idx);
+    if (object.type == ObjectType::Field) return derivative_of_field(setup, term, fdop_idx);
     return derivative_of_correlation_function(setup, term, fdop_idx, options);
   }
 

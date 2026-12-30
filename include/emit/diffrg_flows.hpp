@@ -28,7 +28,8 @@ namespace FunKit
    * dest is an array with one destination for each, and in get() a DiFfRG::MultiValue.
    * @param kernel a kernel with settings for DiFfRG
    * @param code its code, from write_diffrg_kernel()
-   * @return \<name\>.hh and src/ *.cc, relative to the directory of the kernel, which has the files of
+   * @return \<name\>.hh, src/ *.cc, and options.cmake with the compiler options of these sources, which is empty if
+   * they need none. The paths are relative to the directory of the kernel, which has the files of
    * write_diffrg_kernel() too
    */
   std::vector<SourceFile> write_diffrg_integrator(const KernelSpec &kernel, const DiffrgKernelCode &code);

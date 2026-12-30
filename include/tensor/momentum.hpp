@@ -50,6 +50,14 @@ namespace FunKit
                           const std::vector<std::string> &names);
 
   /**
+   * @brief The Matsubara frequency of a momentum as stored in a pool, e.g. vec[p1, 0] - 2 vec[p2, 0] for p1 - 2 p2.
+   * @param pool the pool to store it in
+   * @param p the momentum
+   * @param names the momentum names its coefficients refer to
+   */
+  ScalarId frequency_of(ScalarPool &pool, const Momentum &p, const std::vector<std::string> &names);
+
+  /**
    * @brief The momentum an argument of a stored scalar product stands for, the inverse of how scalar_product()
    * stores it.
    * @param pool the pool it is stored in

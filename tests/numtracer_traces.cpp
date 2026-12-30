@@ -135,9 +135,12 @@ namespace
     }
     trace_with_numtracer(sums, *f.setup.theory, frame, {}, lengths, kernel);
     REQUIRE(kernel.traces.size() == sums.size());
-    REQUIRE((kernel.tables.empty() || kernel.tables.size() == sums.size()));
-    for (FunKit::PosIdx t = 0; t < sums.size(); ++t)
-      kernel.outputs.push_back({"trace", {{sum.empty() ? terms[t].coefficient : kernel.scalars.number(1), t}}});
+    REQUIRE((kernel.tables.empty() || kernel.tables.size() == kernel.traces.size()));
+    for (std::size_t t = 0; t < sums.size(); ++t) {
+      FunKit::KernelOutput &output = kernel.outputs.emplace_back("trace");
+      output.terms.push_back(
+          {sum.empty() ? terms[t].coefficient : kernel.scalars.number(1), static_cast<FunKit::PosIdx>(t)});
+    }
 
     FunKit::EvaluationPoint point = f.point();
     for (const auto &[name, value] : variables.symbols)
@@ -404,6 +407,18 @@ TEST_CASE("Traces keep their digits", "[trace][numtracer_traces]")
     const double expected = difference(k, p);
     CHECK(std::abs(value(kernel, frame) - expected) < 1e-12 * expected);
   }
+
+  SECTION("for coefficients of very different size")
+  {
+    // 3 10^10 p.p + l1.l1, where the first is not much larger than the second
+    TestFrame frame = loop_angles;
+    REQUIRE(frame.variables[0].first == "P");
+    frame.variables[0].second = 1e-5;
+    const Factors p{{"vec[p, mu]", {"mu"}}, {"vec[p, mu]", {"mu"}}},
+        l{{"vec[l1, mu]", {"mu"}}, {"vec[l1, mu]", {"mu"}}};
+    const auto kernel = traced({p, l}, frame, {FunKit::Rational(30'000'000'000), FunKit::Rational(1)});
+    CHECK(std::abs(value(kernel, frame) - 3.64) < 1e-12);
+  }
 }
 
 TEST_CASE("Long traces in single precision", "[trace][numtracer_traces]")
@@ -483,10 +498,13 @@ TEST_CASE("Tables keep their digits for a line with a small momentum", "[trace][
                       {"vec[q, sig] vec[p, mu]", {"sig", "mu"}},
                       {"transProj[l1 - p, al, be]", {"al", "be"}},
                       {"vec[q, al] vec[p, be]", {"al", "be"}}};
-  // A table would lose half of the digits here. traced() compares the values.
+  // A table alone would lose half of the digits here. traced() compares the values.
   const auto kernel = traced({small}, frame, {}, {{"L", "cos1", "cos2"}, {"P", "phi"}});
-  CHECK(kernel.lengths);
-  CHECK(kernel.tables.empty());
+  REQUIRE(kernel.tables.size() == 1);
+  REQUIRE(kernel.tables[0]);
+  const std::vector<FunKit::PosIdx> &inverses = kernel.tables[0]->limited_inverses;
+  REQUIRE(inverses.size() == 2); // for the two lines
+  CHECK(kernel.tables[0]->limit == 1000);
 }
 
 TEST_CASE("Traces with a table", "[trace][numtracer_traces][tables]")
@@ -608,6 +626,10 @@ TEST_CASE("Dirac traces with NumTracer", "[trace][numtracer_traces]")
       // gamma5 and sigma
       {{"sigma[mu, nu, d1, x] gamma5[x, d2]", {"mu", "nu", "d1", "d2"}},
        {"sigma[mu, nu, d2, d1] + vec[p, mu] vec[l1, nu] gamma5[d2, d1]", {"mu", "nu", "d2", "d1"}}},
+      {{"sigma[mu, nu, d1, d2] vec[p, nu] + a gamma[mu, d1, d2]", {"mu", "d1", "d2"}},
+       {"slash[l1, d2, d3] + b delta[d2, d3]", d23},
+       {"sigma[x, y, d3, d4] vec[q, x] vec[l1, y] + gamma5[d3, d4]", {"d3", "d4"}},
+       {"gamma[mu, d4, d1]", {"mu", "d4", "d1"}}},
       // Two loops, connected by Lorentz indices
       {{"gamma[mu, d1, d2]", {"mu", "d1", "d2"}},
        {"slash[p, d2, d1] + a delta[d2, d1]", {"d2", "d1"}},
@@ -681,6 +703,68 @@ TEST_CASE("Traces with a heat bath with NumTracer", "[trace][numtracer_traces]")
        {{"gamma5[d1, x] slashs[p, x, y] slash[l1, y, z] gamma[0, z, u] gamma[mu, u, d2]", {"mu", "d1", "d2"}},
         {"delta[d2, d1]", {"d2", "d1"}},
         {"eps[mu, 0, x, y] vec[p, x] vec[l1, y]", {"mu"}}}});
+}
+
+TEST_CASE("Traces that depend on a sum of variables", "[trace][numtracer_traces]")
+{
+  // A closed loop of four massive fermions whose momenta have the same component 0, to which `shift` is added
+  const auto loop = [](const std::string &shift, const std::string &factor = "1") {
+    Factors product{{"transProj[p, mu, nu] transProj[q, rho, sig]", four}};
+    const std::vector<std::string> momenta{"l1", "l1 + p", "l1 + p + q", "l1 - q"};
+    for (std::size_t i = 0; i < 4; ++i) {
+      const std::string d = "d" + std::to_string(2 * i), x = "d" + std::to_string(2 * i + 1),
+                        next = "d" + std::to_string((2 * i + 2) % 8);
+      product.push_back({factor + " (slash[" + momenta[i] + ", " + d + ", " + x + "] + " + shift + " gamma[0, " + d +
+                             ", " + x + "] + b delta[" + d + ", " + x + "])",
+                         {d, x}});
+      product.push_back({"gamma[" + four[i] + ", " + x + ", " + next + "]", {four[i], x, next}});
+    }
+    return product;
+  };
+  TestFrame frame{{{"w", 0.7}, {"P", 1.2}, {"L", 0.8}, {"cos1", 0.3}, {"T", 0.4}},
+                  {{"p", {"0", "P", "0", "0"}},
+                   {"q", {"0", "P/2", "2 P", "0"}},
+                   {"l1", {"w", "L cos1", "L Sqrt[1 - cos1^2]", "0"}}}};
+  const std::size_t one_variable = arithmetic(traced({loop("0")}, frame));
+  frame.momenta["l1"][0] = "w + 2 Pi T";
+  CHECK(arithmetic(traced({loop("0")}, frame)) <= one_variable + 2);
+  CHECK(arithmetic(traced({loop("(a - c/3)")}, frame)) <= one_variable + 6);
+  // The real and the imaginary part share the factors of the powers of a complex sum
+  CHECK(arithmetic(traced({loop("I a")}, frame)) <= 3 * one_variable / 2);
+  CHECK(arithmetic(traced({loop("(1 + I/3) a")}, frame)) <= 3 * one_variable / 2);
+  // Terms with different factors can have different sums
+  CHECK(arithmetic(traced({loop("a", "c"), loop("I a")}, frame, {1, 1})) <= 3 * one_variable);
+  // Not a function of the sum alone
+  frame.momenta["q"][0] = "w";
+  traced({loop("0"), loop("a"), loop("I a")}, frame);
+}
+
+TEST_CASE("Long traces as products of matrices", "[trace][numtracer_traces]")
+{
+  // A closed loop of four fermions, each with its own dressings
+  const auto loop = [](const std::string &factor) {
+    Factors product{{"transProj[p, mu, nu] delta[rho, sig]", four}};
+    const std::vector<std::string> momenta{"l1", "l1 + p", "l1 + q", "l1"}, indices{"d0", "d1", "d2", "d3", "d0"};
+    for (std::size_t i = 0; i < 4; ++i) {
+      const std::string &d = indices[i], &next = indices[i + 1], x = "d" + std::to_string(i + 4),
+                        power = "^" + std::to_string(i + 1);
+      product.push_back({"slash[" + momenta[i] + ", " + d + ", " + x + "] + a" + power + " delta[" + d + ", " + x +
+                             "] + b" + power + " gamma[0, " + d + ", " + x + "]",
+                         {d, x}});
+      const std::string f = i == 0 ? factor : "";
+      product.push_back({f + "gamma[" + four[i] + ", " + x + ", " + next + "] + " + f + "c" + power + " vec[" +
+                             momenta[i] + ", " + four[i] + "] delta[" + x + ", " + next + "]",
+                         {four[i], x, next}});
+    }
+    return product;
+  };
+  for (const std::string factor : {"", "I "}) {
+    INFO("factor " << factor);
+    const FunKit::TracedKernel kernel = traced({loop(factor), {{"vec[p, mu]", {"mu"}}, {"vec[q, mu]", {"mu"}}}});
+    CHECK(kernel.traces.size() == 2);
+    CHECK(kernel.traces[0].matrix_products);
+    CHECK(arithmetic(kernel) < 8'000); // more than 20'000 if multiplied out
+  }
 }
 
 TEST_CASE("The components of a frame", "[trace][numtracer_traces]")

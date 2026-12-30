@@ -10,8 +10,8 @@ using FunKit::KernelOutput;
 
 namespace
 {
-  // One output per list of coefficients, of the traces 0, 1, ...; "0" for a trace that is not used. Returns the outputs
-  // and traces after merging, e.g. "a #0; b #0 | #0 = 1 #0 + 2 #1".
+  // One output per list of coefficients, of the traces 0, 1, ...; "0" for a trace that is not used, and "Re " in front
+  // for the real part of the product. Returns the outputs and traces after merging, e.g. "a #0; b #0 | 1 #0 + 2 #1".
   std::string merged(const std::vector<std::vector<std::string>> &coefficients)
   {
     Fixture f;
@@ -31,9 +31,11 @@ namespace
       before.emplace_back();
       for (FunKit::PosIdx t = 0; t < output.size(); ++t)
         if (output[t] != "0") {
-          const FunKit::ScalarId coefficient = f.sum(output[t], {}).terms.at(0).coefficient;
-          outputs.back().terms.push_back({coefficient, t});
-          before.back() += f.scalar(coefficient) * f.value({traces[t]});
+          const bool real_part = output[t].starts_with("Re ");
+          const FunKit::ScalarId coefficient = f.sum(output[t].substr(real_part ? 3 : 0), {}).terms.at(0).coefficient;
+          outputs.back().terms.push_back({coefficient, t, real_part});
+          const Complex value = f.scalar(coefficient) * f.value({traces[t]});
+          before.back() += real_part ? value.real() : value;
         }
     }
     const auto joined = merge_traces(traces, outputs, f.pool);
@@ -41,9 +43,11 @@ namespace
     for (std::size_t o = 0; o < outputs.size(); ++o) {
       Complex after = 0;
       std::string sum;
-      for (const auto &[coefficient, trace] : outputs[o].terms) {
-        after += f.scalar(coefficient) * f.value(joined.at(trace));
-        sum += (sum.empty() ? "" : " + ") + f.pool.to_text(coefficient) + " #" + std::to_string(trace);
+      for (const auto &[coefficient, trace, real_part] : outputs[o].terms) {
+        const Complex value = f.scalar(coefficient) * f.value(joined.at(trace));
+        after += real_part ? value.real() : value;
+        sum += (sum.empty() ? "" : " + ") + std::string(real_part ? "Re " : "") + f.pool.to_text(coefficient) + " #" +
+               std::to_string(trace);
       }
       REQUIRE(std::abs(after - before[o]) < 1e-12);
       text += (o > 0 ? "; " : "") + sum;
@@ -66,6 +70,8 @@ TEST_CASE("Traces with equal coefficients are merged", "[trace][merge_traces]")
   REQUIRE(merged({{"a", "2 a"}, {"3 b", "6 b"}}) == "a #0; 3 b #0 | 1 #0 + 2 #1");
   REQUIRE(merged({{"a", "2 a"}, {"3 b", "5 b"}}) == "a #0 + a #1; 3 b #0 + 5 b/2 #1 | 1 #0 | 2 #1");
   REQUIRE(merged({{"a", "a"}, {"b", "0"}}) == "a #0 + a #1; b #0 | 1 #0 | 1 #1");
+  // Real parts of products only with each other
+  REQUIRE(merged({{"Re I a", "Re 2 I a", "I a"}}) == "Re I a #0 + I a #1 | 1 #0 + 2 #1 | 1 #2");
   // A trace that is not used
   REQUIRE(merged({{"0", "a", "0", "b"}}) == "a #0 + b #1 | 1 #1 | 1 #3");
   REQUIRE(merged({}) == "");

@@ -89,8 +89,10 @@ namespace FunKit::input
     void read_basis_rule(const json &entry, const Setup &setup, Theory &theory, Rule &rule, const std::string &where)
     {
       prefixed(where, [&] {
-        check_keys(entry, {"object", "fields", "set", "when", "basis", "groups", "dressings", "inverse_dressings"},
-                   "a rule with a basis");
+        check_keys(
+            entry,
+            {"object", "fields", "set", "equations", "when", "basis", "groups", "dressings", "inverse_dressings"},
+            "a rule with a basis");
       });
       const std::string name = as_string(entry.at("basis"), where + "'basis'");
       rule.basis = prefixed(where, [&] { return &named_basis(name, theory); });
@@ -170,7 +172,8 @@ namespace FunKit::input
     void read_expr_rule(const json &entry, const Setup &setup, Theory &theory, Rule &rule, const std::string &where)
     {
       prefixed(where, [&] {
-        check_keys(entry, {"object", "fields", "set", "when", "legs", "expr"}, "a rule with an expression");
+        check_keys(entry, {"object", "fields", "set", "equations", "when", "legs", "expr"},
+                   "a rule with an expression");
       });
       if (!entry.contains("legs"))
         throw InputError(where + "'expr' needs 'legs', which name the momentum and indices of each leg.");
@@ -280,7 +283,18 @@ namespace FunKit::input
         rule.fields.push_back(
             prefixed(where, [&] { return setup.field_to_idx(as_string(field, "Each entry of 'fields'")); }));
 
+      if (entry.contains("set") && entry.contains("equations"))
+        throw InputError(where + "give either 'set' or 'equations', not both.");
       if (entry.contains("set")) rule.set = nonempty_string(entry.at("set"), where + "'set'");
+      if (entry.contains("equations")) {
+        for (const json &equation : expect_array(entry.at("equations"), where + "'equations'")) {
+          const std::string name = as_string(equation, where + "Each entry of 'equations'");
+          if (std::ranges::find(rule.equations, name) != rule.equations.end())
+            throw InputError(where + "'equations' names '" + name + "' twice.");
+          rule.equations.push_back(name);
+        }
+        if (rule.equations.empty()) throw InputError(where + "'equations' is empty.");
+      }
       if (entry.contains("basis") == entry.contains("expr")) throw InputError(where + "give either 'basis' or 'expr'.");
       if (entry.contains("basis"))
         read_basis_rule(entry, setup, theory, rule, where);

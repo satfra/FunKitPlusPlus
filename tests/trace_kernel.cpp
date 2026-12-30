@@ -753,7 +753,9 @@ TEST_CASE("A kernel of several equations", "[trace][trace_kernel]")
       return "[[kernel]]\nname = \"" + name + "\"\ncontracts = " + contracts + "\n";
     };
     file += kernel("joint", R"(["ZAqbq.proj", "ZAr.trace", "ZA.proj", "ZAr.elem", "ZAcbc.proj"])") +
-            kernel("twice", R"(["ZA.proj", "ZA.elem", "ZA.trace", "again.proj", "again.elem", "again.trace"])");
+            kernel("twice", R"(["ZA.proj", "ZA.elem", "ZA.trace", "again.proj", "again.elem", "again.trace"])") +
+            "[[kernel]]\nname = \"formulas\"\noutputs = { difference = \"(ZA.proj - 2 ZAr.proj[1])/sp[p, p]\", "
+            "sum = \"3 ZAr.trace + P ZAr.proj\", real = \"ZA.proj + Re[(2 + I P) ZAqbq.proj/(1 + I P)]\" }\n";
     for (std::size_t at; (at = file.find("backend = \"form\"")) != std::string::npos;)
       file.replace(at, 16, "backend =  \"" + backend + "\"");
     const auto input = FunKit::read_input(write_tmp("funkit_trace_kernel_joint_" + backend + ".toml", file));
@@ -776,6 +778,20 @@ TEST_CASE("A kernel of several equations", "[trace][trace_kernel]")
       INFO(name << ": " << value << ", " << expected.at(name));
       CHECK(std::abs(value - expected.at(name)) < 1e-11 * (1 + std::abs(value)));
     }
+
+    // Formulas are sums of the same traces, with the elements they need only
+    const FunKit::TracedKernel formulas = traced(input, "formulas");
+    const std::map<std::string, Complex> results = values(formulas, point);
+    const double p2 = 1.2 * 1.2;
+    REQUIRE(results.size() == 3);
+    const auto check = [&](const std::string &name, const Complex &value) {
+      INFO(name << ": " << results.at(name) << ", " << value);
+      CHECK(std::abs(results.at(name) - value) < 1e-11 * (1 + std::abs(value)));
+    };
+    check("difference", (expected.at("ZA.proj[1]") - 2. * expected.at("ZAr.proj[1]")) / p2);
+    check("sum", 3. * expected.at("ZAr.trace") + 1.2 * expected.at("ZAr.proj[1]"));
+    const Complex factor = Complex(2, 1.2) / Complex(1, 1.2);
+    check("real", expected.at("ZA.proj[1]") + (factor * expected.at("ZAqbq.proj[1]")).real());
 
     // What two equations have in common is computed once
     const FunKit::TracedKernel one = traced(input, "ZA"), twice = traced(input, "twice");
@@ -832,6 +848,85 @@ l1 = ["L cos1", "L Sqrt[1 - cos1^2] cos2", "L Sqrt[1 - cos1^2] Sqrt[1 - cos2^2]"
                               {{"L", 0.9}, {"cos1", 0.3}, {"cos2", -0.4}, {"P", 1.2}, {"R", 0.8}, {"cosR", 0.35}});
   check_equal(values(legs, point), values(frame, point));
   REQUIRE(std::abs(values(legs, point).at("e")) > 1e-6);
+}
+
+TEST_CASE("Rounding errors do not make a kernel complex", "[trace][trace_kernel]")
+{
+  if (!FunKit::has_numtracer()) SKIP("built without NumTracer");
+  // A diagram of the quark-gluon vertex. The mass M and the coefficients of the tensors make the traces real.
+  const auto input = FunKit::read_input(write_tmp("funkit_trace_kernel_real.toml", R"toml(
+[groups.colour]
+algebra = "SU"
+N = "Nc"
+[groups.flavour]
+algebra = "SU"
+N = "Nf"
+[basis_groups]
+color = "colour"
+flavor = "flavour"
+[symbols]
+parameters = ["M", "G", "W1", "W2"]
+[[fields.commuting]]
+name = "A"
+indices = ["Lorentz", "adj(colour)"]
+[[fields.grassmann]]
+pair = ["qb", "q"]
+indices = ["Dirac", "fund(colour)", "fund(flavour)"]
+
+[[rule]]
+object = "GammaN"
+fields = ["A", "qb", "q"]
+basis = "AqbqDirect"
+dressings = { 1 = "G" }
+[[rule]]
+object = "GammaN"
+fields = ["A", "A", "qb", "q"]
+basis = "transAAqbqMinimal"
+dressings = { 1 = "W1", 2 = "W2" }
+[[rule]]
+object = "Propagator"
+fields = ["qb", "q"]
+basis = "qbq"
+inverse_dressings = { kinetic = "1", mass = "M" }
+[[rule]]
+object = "Propagator"
+fields = ["A", "A"]
+basis = "AA"
+inverse_dressings = { transverse = "sp[p1, p1]" }
+[[rule]]
+object = "Rdot"
+fields = ["qb", "q"]
+basis = "qbq"
+dressings = { kinetic = "1" }
+
+[[equation]]
+name = "vertex"
+terms = """GammaN[A[x], A[-a], qb[y], q[-b]] Propagator[A[a], A[c]] Propagator[q[b], qb[d]] Rdot[qb[-d], q[-e]]
+           Propagator[q[e], qb[f]] GammaN[A[-c], qb[-f], q[z]]"""
+[equation.legs]
+x = { momentum = "p1", Lorentz = "mu", colour = "a0" }
+y = { momentum = "p2", Dirac = "d1", colour = "A1", flavour = "F1" }
+z = { momentum = "-p1 - p2", Dirac = "d2", colour = "A2", flavour = "F2" }
+[[equation.contract]]
+name = "proj"
+projector = "AqbqDirect"
+on = ["x", "z", "y"]
+keep = [1, 2, 3, 4, 5, 6, 7, 8]
+elements = [7]
+[[equation.kernel]]
+name = "vertex"
+contracts = ["proj"]
+backend = "numtracer"
+frame = "symmetricPoint3"
+values = { Nc = 3, Nf = 2 }
+arguments = ["M", "G", "W1", "W2"]
+[output]
+dir = "gen"
+)toml"));
+  const FunKit::TracedKernel kernel = traced(input, "vertex");
+  REQUIRE_FALSE(kernel.traces.empty());
+  for (const FunKit::TraceResult &trace : kernel.traces)
+    REQUIRE(trace.real.has_value() != trace.imaginary.has_value());
 }
 
 TEST_CASE("Values are put in before terms are combined", "[trace][trace_kernel]")

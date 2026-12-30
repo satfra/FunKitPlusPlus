@@ -358,6 +358,66 @@ momenta = { p = ["P"] }
   CHECK(input.kernels[0].backend == FunKit::TraceBackend::Form);
   CHECK(input.kernels[1].name == "K1");
   CHECK(input.kernels[1].backend == FunKit::TraceBackend::NumTracer);
+
+  // Also one that belongs to an equation, which keeps the others
+  const auto own_kernel = [](const std::string &name) {
+    return "[[equation.kernel]]\nname = \"" + name + "\"\ncontracts = [\"e\"]\nframe = \"line\"\nbackend = \"form\"\n";
+  };
+  const auto kernels_of = [&](const std::string &main) {
+    std::vector<std::string> result;
+    for (const FunKit::KernelSpec &spec : FunKit::read_input(write(directory, "main.toml", main)).kernels)
+      result.push_back(spec.name + (spec.backend == FunKit::TraceBackend::Form ? " form" : " numtracer"));
+    return result;
+  };
+  write(directory, "own.toml",
+        "include = [\"kernels.toml\"]\n" + equation("F", "GammaN") +
+            "legs = { x = { momentum = \"p\" }, y = { momentum = \"-p\" } }\ncontract = [{ name = \"e\", expr = \"1\" "
+            "}]\n" +
+            own_kernel("F1") + own_kernel("F2"));
+  CHECK(kernels_of("include = [\"own.toml\"]\n" + kernel("F1", "numtracer")) ==
+        std::vector<std::string>{"F2 form", "K1 form", "K2 form", "F1 numtracer"});
+  CHECK_THROWS_WITH(kernels_of("include = [\"own.toml\"]\n" + kernel("F1", "form") + kernel("F1", "form")),
+                    ContainsSubstring("Two kernels are named 'F1'."));
+}
+
+TEST_CASE("A frame replaces that of the same name in an included file", "[parse][include][frame]")
+{
+  const fs::path directory = fresh_directory("replace_frame");
+  const auto frame = [](const std::string &loop) {
+    return "[frame.line]\nloop = [" + loop + "]\nexternal = [\"P\"]\nmomenta = { p = [\"P\"], l1 = [\"L\"] }\n";
+  };
+  const std::string rest = phi + R"toml([spacetime]
+dimension = 1
+[output]
+dir = "out"
+formats = ["wl"]
+[[rule]]
+object = "GammaN"
+fields = ["phi", "phi"]
+legs = [{ momentum = "p1" }, { momentum = "p2" }]
+expr = "sp[p1, p1]"
+[[equation]]
+name = "E"
+terms = "GammaN[phi[x], phi[y]]"
+legs = { x = { momentum = "p" }, y = { momentum = "-p" } }
+contract = [{ name = "e", expr = "1" }]
+[[equation.kernel]]
+name = "K"
+contracts = ["e"]
+frame = "line"
+backend = "form"
+)toml";
+  write(directory, "base.toml", rest + frame(R"("L")"));
+  const FunKit::Input input =
+      FunKit::read_input(write(directory, "main.toml", "include = [\"base.toml\"]\n" + frame(R"("L", "cosL")")));
+  REQUIRE(input.kernels.size() == 1);
+  CHECK(input.kernels[0].frame.loop == std::vector<std::string>{"L", "cosL"}); // not "L" twice
+
+  // Files that do not include each other
+  write(directory, "other.toml", frame(R"("L")"));
+  CHECK_THROWS_WITH(FunKit::read_input(write(directory, "main.toml", "include = [\"base.toml\", \"other.toml\"]\n")),
+                    ContainsSubstring("'frame.line' is given twice, in ") && ContainsSubstring("base.toml and in ") &&
+                        ContainsSubstring("other.toml"));
 }
 
 TEST_CASE("Macros of all files can call each other", "[parse][include][macros]")

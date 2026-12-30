@@ -248,6 +248,19 @@ TEST_CASE("Both parts of a trace", "[emit][cpp_kernel]")
   f.kernel.outputs = {{"a", {{f.scalar("m2 + 2 I k"), 0}}}};
   CHECK_THAT(f.header(), ContainsSubstring("static std::array<double, 2> trace_1("));
   f.check();
+
+  // The real part of the product needs both too, but the result is a number
+  f.kernel.outputs[0].terms[0].real_part = true;
+  CHECK_THAT(f.header(), ContainsSubstring("static std::array<double, 2> trace_1(") && !ContainsSubstring("complex"));
+  f.check();
+  // Next to a complex result
+  f.kernel.outputs.push_back({"b", {{f.scalar("I k"), 0}, {f.scalar("I m2"), 0, true}}});
+  CHECK_THAT(f.header(), ContainsSubstring("std::array<std::complex<double>, 2>"));
+  f.check();
+  // The real part of the trace
+  f.kernel.outputs = {{"a", {{f.scalar("m2"), 0, true}}}};
+  CHECK_THAT(f.header(), ContainsSubstring("static double trace_1(") && !ContainsSubstring("complex"));
+  f.check();
 }
 
 TEST_CASE("Operations that numbers simplify", "[emit][cpp_kernel]")

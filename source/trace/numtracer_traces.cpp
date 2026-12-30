@@ -5,10 +5,11 @@
 #ifdef FUNKIT_HAS_NUMTRACER
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <deque>
+#include <functional>
 #include <limits>
 #include <list>
 #include <map>
@@ -16,14 +17,19 @@
 #include <optional>
 #include <set>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 
+#include <omp.h>
+
 #include "numtracer/codegen/trace_table.hpp"
+#include "numtracer/engine/contraction.hpp"
 
 #include "../parallel.hpp"
 #include "line_momenta.hpp"
 #include "numtracer_momenta.hpp"
 #include "rounding_errors.hpp"
+#include "sums_of_variables.hpp"
 #include "tensor/expand.hpp"
 #include "tensor/momentum.hpp"
 #include "theory/theory.hpp"
@@ -37,6 +43,7 @@ namespace FunKit
   {
     using numtracer::Cx;
     using numtracer::DressedPoly;
+    using numtracer::DressedTensor;
     using numtracer::DressingMono;
     using numtracer::LorentzFactor;
     using numtracer::LorentzIndex;
@@ -137,26 +144,17 @@ namespace FunKit
         return left;
       }
 
-      DressedPoly evaluate(const DressedPoly &trace) const
-      {
-        const numtracer::Frame &engine = momenta_.engine();
-        DressedPoly sum = engine.dzero();
-        for (const auto &[dressings, polynomial] : trace.terms) {
-          Poly product = polynomial;
-          const DressingMono left = evaluate(dressings, std::span(&product, 1));
-          sum.add(left, product);
-        }
-        DressedPoly result = engine.dzero();
-        for (auto &[dressings, polynomial] : sum.terms) {
-          Poly reduced = numtracer::reduce_units(std::move(polynomial), engine.units());
-          reduced = numtracer::divThroughMonomialAtoms(std::move(reduced), engine.denominators());
-          result.add(dressings, numtracer::divThroughPolyAtoms(std::move(reduced), engine.denominators()));
-        }
-        return result;
-      }
-
       ScalarId scalar(int dressing) const { return dressings_[static_cast<std::size_t>(dressing)].scalar; }
       ScalarId inverse(int square) const { return pool_.pow(squares_[static_cast<std::size_t>(square)], Rational(-1)); }
+      int size() const { return static_cast<int>(dressings_.size()); }
+      // Those that are a single symbol
+      std::map<int, ScalarId> variables() const
+      {
+        std::map<int, ScalarId> result;
+        for (int id = 0; id < size(); ++id)
+          if (pool_.node(scalar(id)).kind == ScalarKind::Symbol) result.emplace(id, scalar(id));
+        return result;
+      }
 
     private:
       struct Dressing {
@@ -204,157 +202,124 @@ namespace FunKit
       }
     };
 
-    // One term as input of NumTracer
-    class Trace
+    void add(DressedTensor &sum, const DressingMono &dressings, LorentzTensor tensor)
+    {
+      const auto [it, added] = sum.try_emplace(dressings, std::move(tensor));
+      if (added) return;
+      for (std::size_t i = 0; i < tensor.entries.size(); ++i)
+        it->second.entries[i] = std::move(it->second.entries[i]) + std::move(tensor.entries[i]);
+    }
+
+    // One term, as a product of tensors by their components. A Dirac matrix is a tensor like any other.
+    class ProductInComponents
     {
     public:
-      Trace(const ClosedTerm &term, const Momenta &momenta, Dressings &dressings)
-          : sums_(term.lorentz_dirac), momenta_(momenta), dressings_(dressings)
+      ProductInComponents(const ClosedTerm &term, const Momenta &momenta, Dressings &dressings)
+          : momenta_(momenta), dressings_(dressings)
       {
-        if (!sums_.empty()) names_ = sums_.front().momenta;
+        const std::vector<TensorSum> &sums = term.lorentz_dirac;
+        if (!sums.empty()) names_ = sums.front().momenta;
         momenta.check(names_);
-        if (std::ranges::any_of(sums_, [](const TensorSum &sum) { return sum.terms.empty(); })) return;
-
-        const std::vector<SpinorLoop> loops = spinor_loops(term);
-        std::vector<std::vector<std::vector<MatrixProduct>>> matrices; // per loop, slot and term
-        std::vector<std::size_t> slots(sums_.size(), 0);
-        for (const SpinorLoop &loop : loops) {
-          matrices.push_back(matrix_products(term, loop));
-          for (const SpinorSlot &slot : loop)
-            ++slots[slot.sum];
-        }
-        for (const TensorSum &sum : sums_) {
-          std::vector<Product> &products = products_.emplace_back();
+        // Throws where the trace would depend on the representation of the matrices, as with a single C
+        for (const SpinorLoop &loop : spinor_loops(term))
+          matrix_products(term, loop);
+        for (const TensorSum &sum : sums) {
+          std::vector<Product> &products = sums_.emplace_back();
           for (const TensorTerm &summand : sum.terms)
             products.push_back(product(sum, summand));
-        }
-
-        // A sum with one slot stays a sum. One with several, such as a four-quark vertex, puts matrices at several
-        // places, so each of its terms has a trace of its own.
-        std::vector<std::size_t> split;
-        for (std::size_t s = 0; s < sums_.size(); ++s)
-          if (slots[s] > 1) split.push_back(s);
-        std::vector<std::size_t> chosen(sums_.size(), 0);
-        while (true) {
-          Contraction &contraction = contractions_.emplace_back();
-          for (std::size_t s = 0; s < sums_.size(); ++s)
-            if (slots[s] == 0)
-              contraction.tensors.push_back(products_[s]);
-            else if (slots[s] > 1)
-              contraction.tensors.push_back(std::span(products_[s]).subspan(chosen[s], 1));
-          for (std::size_t l = 0; l < loops.size(); ++l) {
-            if (l > 0) contraction.chain.push_back(numtracer::dtfix(numtracer::loop_sep()));
-            for (std::size_t i = 0; i < loops[l].size(); ++i) {
-              const std::size_t s = loops[l][i].sum;
-              numtracer::DSlot slot;
-              if (slots[s] > 1)
-                slot.push_back(option({}, s, chosen[s], matrices[l][i][chosen[s]]));
-              else
-                for (std::size_t t = 0; t < products_[s].size(); ++t)
-                  slot.push_back(option(products_[s][t], s, t, matrices[l][i][t]));
-              contraction.chain.push_back(numtracer::dtslot(static_cast<int>(contraction.slots.size())));
-              contraction.slots.push_back(std::move(slot));
-            }
-          }
-          // The next choice of terms
-          std::size_t k = 0;
-          while (k < split.size() && ++chosen[split[k]] == products_[split[k]].size())
-            chosen[split[k++]] = 0;
-          if (k == split.size()) break;
+          take_out_common(products);
         }
       }
 
-      DressedPoly contract() const
+      // Computes the components, after all denominators are known
+      numtracer::TensorProduct components(double factor) const
       {
         const numtracer::Frame &engine = momenta_.engine();
-        DressedPoly sum = engine.dzero();
-        for (const Contraction &contraction : contractions_)
-          for (const auto &[outer, net, tensors] : products(contraction.tensors)) {
-            if (contraction.chain.empty()) { // with slots, it would be the trace of a unit matrix
-              sum.add(outer, engine.contract(net, tensors));
-              continue;
-            }
-            const DressedPoly traced = engine.trace(contraction.chain, contraction.slots, net, tensors);
-            for (const auto &[inner, polynomial] : traced.terms)
-              sum.add(numtracer::dressing_mono_merge(outer, inner), polynomial);
+        numtracer::TensorProduct result{engine.dzero(), {}};
+        Cx number{factor, 0};
+        for (const std::vector<Product> &sum : sums_) {
+          if (sum.size() != 1) {
+            result.tensors.push_back(components(sum));
+            continue;
           }
-        return dressings_.evaluate(sum);
+          const Product &term = sum.front();
+          number = number * term.number;
+          for (const LorentzFactor &tensor : term.tensors)
+            result.tensors.push_back({{{}, engine.tensor({{Cx{1, 0}, {tensor}}})}});
+          for (const Matrix &matrix : term.matrices)
+            result.tensors.push_back({{{}, engine.tensor(matrix.matrix, matrix.row, matrix.column)}});
+        }
+        Poly common = engine.constant(number);
+        const DressingMono left = dressings_.evaluate(common_, std::span(&common, 1));
+        result.factor.add(left, common);
+        return result;
       }
 
     private:
-      // The coefficient and the tensors without Dirac indices of a term
+      struct Matrix {
+        DFac matrix;
+        LorentzIndex row, column;
+      };
       struct Product {
         Cx number{1, 0};
-        std::vector<int> dressings;
-        std::vector<LorentzFactor> tensors;
-        std::vector<int> labels; // the numbers of the term's labels
-      };
-      struct Contraction {
-        std::vector<numtracer::DChainTok> chain;
-        std::vector<numtracer::DSlot> slots;
-        std::vector<std::span<const Product>> tensors; // sums without a slot
-      };
-      // A product of tensors: of single terms in the net, and of sums given by their components
-      struct TensorProduct {
         DressingMono dressings;
-        LorentzNet net;
-        std::vector<LorentzTensor> sums;
+        std::vector<LorentzFactor> tensors; // without Dirac indices, and the unit matrix
+        std::vector<Matrix> matrices;
       };
 
-      const std::vector<TensorSum> &sums_;
       const Momenta &momenta_;
       Dressings &dressings_;
-      std::vector<std::string> names_;             // of the momenta
-      std::vector<std::vector<Product>> products_; // per sum and term
-      std::vector<Contraction> contractions_;
-      std::vector<Label> free_labels_; // their positions are their numbers; dummies are negative
-      int dummies_ = 0;
+      std::vector<std::string> names_;         // of the momenta
+      std::vector<std::vector<Product>> sums_; // the terms of each sum
+      DressingMono common_;                    // of all terms
+      std::vector<std::pair<Label, LorentzIndex>> free_labels_;
+      int number_of_labels_ = 0; // with the dummies
 
-      // The components of a sum, for each combination of dressings that are no polynomials
-      std::map<DressingMono, LorentzTensor> components(std::span<const Product> sum) const
+      // Moves the dressings that all terms of a sum have to those of the trace
+      void take_out_common(std::vector<Product> &sum)
       {
-        std::map<DressingMono, LorentzNet> nets;
-        for (const Product &term : sum)
-          nets[numtracer::dressing_mono_sorted(term.dressings)].push_back({term.number, term.tensors});
-        std::map<DressingMono, LorentzTensor> result;
-        for (const auto &[dressings, net] : nets) {
-          LorentzTensor tensor = momenta_.engine().tensor(net);
-          const DressingMono left = dressings_.evaluate(dressings, tensor.entries);
-          const auto [it, added] = result.try_emplace(left, std::move(tensor));
-          if (added) continue;
-          for (std::size_t i = 0; i < tensor.entries.size(); ++i)
-            it->second.entries[i] = it->second.entries[i] + tensor.entries[i];
+        if (sum.empty()) return;
+        DressingMono common = sum.front().dressings;
+        for (const Product &term : sum) {
+          DressingMono both;
+          std::ranges::set_intersection(common, term.dressings, std::back_inserter(both));
+          common = std::move(both);
         }
-        return result;
+        for (Product &term : sum) {
+          DressingMono rest;
+          std::ranges::set_difference(term.dressings, common, std::back_inserter(rest));
+          term.dressings = std::move(rest);
+        }
+        common_ = numtracer::dressing_mono_merge(common_, common);
       }
 
-      // The product of sums, multiplied out only where their dressings differ
-      std::vector<TensorProduct> products(std::span<const std::span<const Product>> sums) const
+      // The scalar products among the dressings become part of the components
+      DressedTensor components(const std::vector<Product> &sum) const
       {
-        std::vector<TensorProduct> result{{{}, {numtracer::LorentzTerm{}}, {}}}; // starts as 1
-        for (const std::span<const Product> sum : sums) {
-          if (sum.size() == 1) {
-            const Product &term = sum.front();
-            for (TensorProduct &product : result) {
-              product.dressings =
-                  numtracer::dressing_mono_merge(product.dressings, numtracer::dressing_mono_sorted(term.dressings));
-              product.net = numtracer::mul(product.net, {{term.number, term.tensors}});
-            }
+        const numtracer::Frame &engine = momenta_.engine();
+        DressedTensor by_dressings;
+        std::map<DressingMono, LorentzNet> without_matrices;
+        for (const Product &term : sum) {
+          if (term.matrices.empty()) {
+            without_matrices[term.dressings].push_back({term.number, term.tensors});
             continue;
           }
-          std::vector<TensorProduct> next;
-          for (const auto &[dressings, tensor] : components(sum))
-            for (const TensorProduct &product : result) {
-              TensorProduct &more = next.emplace_back(product);
-              more.dressings = numtracer::dressing_mono_merge(more.dressings, dressings);
-              more.sums.push_back(tensor);
-            }
-          result = std::move(next);
+          std::vector<LorentzTensor> factors{engine.tensor({{term.number, term.tensors}})};
+          for (const auto &[matrix, row, column] : term.matrices)
+            factors.push_back(engine.tensor(matrix, row, column));
+          add(by_dressings, term.dressings, engine.product(std::move(factors)));
+        }
+        for (const auto &[dressings, net] : without_matrices)
+          add(by_dressings, dressings, engine.tensor(net));
+        DressedTensor result;
+        for (auto &[dressings, tensor] : by_dressings) {
+          const DressingMono left = dressings_.evaluate(dressings, tensor.entries);
+          add(result, left, std::move(tensor));
         }
         return result;
       }
 
-      int new_dummy() { return --dummies_; }
+      LorentzIndex new_label() { return LorentzIndex(number_of_labels_++); }
 
       numtracer::Momentum momentum(const TensorTerm &term, const Argument &argument, bool spatial) const
       {
@@ -365,28 +330,43 @@ namespace FunKit
       {
         Product result;
         std::tie(result.number, result.dressings) = dressings_.split(term.coefficient, names_);
+        std::ranges::sort(result.dressings);
+        std::vector<LorentzIndex> labels;
         for (const Label &label : sum.free) {
-          auto it = std::ranges::find(free_labels_, label);
-          if (it == free_labels_.end()) it = free_labels_.insert(it, label);
-          result.labels.push_back(static_cast<int>(it - free_labels_.begin()));
+          auto it = std::ranges::find(free_labels_, label, &std::pair<Label, LorentzIndex>::first);
+          if (it == free_labels_.end()) it = free_labels_.insert(it, {label, new_label()});
+          labels.push_back(it->second);
         }
         for (std::size_t i = 0; i < term.dummies.size(); ++i)
-          result.labels.push_back(new_dummy());
+          labels.push_back(new_label());
 
         const auto add = [&](const LorentzNet &net) { result.tensors.push_back(net[0].e[0]); };
         // The only component, 0, is a contraction with the unit vector of the heat bath
         const auto index = [&](const Argument &argument) {
-          if (const auto *label = std::get_if<LabelId>(&argument)) return LorentzIndex(result.labels[*label]);
-          const LorentzIndex dummy(new_dummy());
+          if (const auto *label = std::get_if<LabelId>(&argument)) return labels[*label];
+          const LorentzIndex dummy = new_label();
           add(numtracer::vec(dummy, momenta_.heat_bath()));
           return dummy;
         };
         for (const TensorFactor &factor : term.factors) {
-          if (is_dirac_matrix(factor)) continue;
           const std::string &name = factor.head->name;
           const Arguments &a = factor.arguments;
+          const auto add_matrix = [&](DFac matrix) {
+            result.matrices.push_back({std::move(matrix), index(a[a.size() - 2]), index(a.back())});
+          };
           if (name == "delta") {
             add(numtracer::metric(index(a[0]), index(a[1])));
+          } else if (name == "gamma") {
+            add_matrix(numtracer::gamma(index(a[0])));
+          } else if (name == "gamma5") {
+            add_matrix(numtracer::gamma5());
+          } else if (name == "slash" || name == "slashs") {
+            add_matrix(numtracer::slash(momentum(term, a[0], name == "slashs")));
+          } else if (name == "sigma") {
+            result.number = result.number * Cx{0, 0.5};
+            add_matrix(numtracer::comm(index(a[0]), index(a[1])));
+          } else if (name == "C") {
+            add_matrix(numtracer::chargeC());
           } else if (name == "eps") {
             const LorentzIndex mu = index(a[0]), nu = index(a[1]), rho = index(a[2]), sigma = index(a[3]);
             add(numtracer::epsilon(mu, nu, rho, sigma));
@@ -414,44 +394,6 @@ namespace FunKit
             result.tensors.push_back(std::move(projector));
           } else {
             loud_throw("The backend \"numtracer\" does not know the tensor '" + name + "'.");
-          }
-        }
-        return result;
-      }
-
-      // Term t of sum s as part of a chain of matrices, with what is in front
-      numtracer::DSlotOpt option(const Product &front, std::size_t s, std::size_t t,
-                                 const MatrixProduct &matrices) const
-      {
-        const TensorTerm &term = sums_[s].terms[t];
-        const std::vector<int> &labels = products_[s][t].labels;
-        numtracer::DSlotOpt result{front.number, front.dressings, {}, front.tensors};
-        if (matrices.negative) result.coeff = result.coeff * Cx{-1, 0};
-        const auto label = [&](const Argument &argument) -> std::optional<LorentzIndex> {
-          if (const auto *id = std::get_if<LabelId>(&argument)) return LorentzIndex(labels[*id]);
-          return std::nullopt; // the component 0
-        };
-        const numtracer::Momentum heat_bath = momenta_.heat_bath();
-        for (const PosIdx position : matrices.factors) {
-          const TensorFactor &factor = term.factors[position];
-          const std::string &name = factor.head->name;
-          const Arguments &a = factor.arguments;
-          if (name == "gamma") {
-            const auto mu = label(a[0]);
-            result.toks.push_back(mu ? numtracer::gamma(*mu) : numtracer::slash(heat_bath));
-          } else if (name == "gamma5") {
-            result.toks.push_back(numtracer::gamma5());
-          } else if (name == "slash" || name == "slashs") {
-            result.toks.push_back(numtracer::slash(momentum(term, a[0], name == "slashs")));
-          } else if (name == "sigma") {
-            const auto mu = label(a[0]), nu = label(a[1]);
-            result.coeff = result.coeff * Cx{0, 0.5};
-            result.toks.push_back(mu && nu ? numtracer::comm(*mu, *nu)
-                                  : mu     ? numtracer::comm(*mu, heat_bath)
-                                  : nu     ? numtracer::comm(heat_bath, *nu)
-                                           : numtracer::comm(heat_bath, heat_bath));
-          } else {
-            loud_throw("The backend \"numtracer\" does not know the matrix '" + name + "'.");
           }
         }
         return result;
@@ -524,24 +466,28 @@ namespace FunKit
                      std::size_t number_of_sums, ScalarPool &pool)
           : momenta(std::move(frame), std::move(names), heat_bath, pool), dressings(momenta, pool)
       {
-        std::vector<Trace> traces;
+        std::vector<ProductInComponents> products;
         for (const Summand &summand : summands)
-          traces.emplace_back(summand.product, momenta, dressings);
+          products.emplace_back(summand.product, momenta, dressings);
         dressings.add_denominators();
-        std::vector<DressedPoly> contracted(traces.size());
-        parallel_for(static_cast<std::int64_t>(traces.size()), 1, traces.size() > 1,
-                     [&](std::int64_t i) { contracted[i] = traces[i].contract(); });
-        sums.assign(number_of_sums, std::as_const(momenta).engine().dzero());
-        for (std::size_t i = 0; i < contracted.size(); ++i)
-          for (const auto &[dressing, polynomial] : contracted[i].terms)
-            sums[summands[i].sum].add(dressing, polynomial * summands[i].factor);
+        std::vector<numtracer::TensorProduct> components(products.size());
+        parallel_for(std::ssize(products), 1, products.size() > 1, [&](std::int64_t i) {
+          components[i] = products[static_cast<std::size_t>(i)].components(summands[i].factor);
+        });
+        std::vector<std::vector<numtracer::TensorProduct>> of_sums(number_of_sums);
+        for (std::size_t i = 0; i < summands.size(); ++i)
+          of_sums[summands[i].sum].push_back(std::move(components[i]));
+        for (std::vector<numtracer::TensorProduct> &sum : of_sums)
+          contractions.push_back(std::as_const(momenta).engine().contraction(std::move(sum)));
+        sums = numtracer::multiplied_out(contractions, static_cast<unsigned>(omp_get_max_threads()));
       }
       ContractedSums(const ContractedSums &) = delete; // dressings refers to momenta
       ContractedSums &operator=(const ContractedSums &) = delete;
 
       Momenta momenta;
       Dressings dressings;
-      std::vector<DressedPoly> sums;
+      std::vector<numtracer::Contraction> contractions; // for each sum
+      std::vector<DressedPoly> sums;                    // these, multiplied out
     };
 
     // A form of a trace as operations
@@ -555,10 +501,26 @@ namespace FunKit
     {
       Program result;
       result.operations = numtracer::to_genprog(form.trace, result.leaves);
-      result.cost =
-          (has_factor ? 1 : 0) + std::ranges::count_if(result.operations.ins, [](const numtracer::RInstr &instruction) {
-            return instruction.op == numtracer::RADD || instruction.op == numtracer::RMUL;
-          });
+      result.cost = (has_factor ? 1 : 0) + static_cast<std::ptrdiff_t>(number_of_operations(result.operations));
+      return result;
+    }
+    // The products of Dirac matrices and other tensors, instead of the trace that is multiplied out
+    Program program(const numtracer::Contraction &products, const DressedPoly &trace)
+    {
+      // The products do not show that a part cancels to 0
+      const auto has_part = [&](double Cx::*part) {
+        return std::ranges::any_of(trace.terms, [&](const auto &term) {
+          return std::ranges::any_of(term.second.terms,
+                                     [&](const auto &monomial) { return monomial.second.*part != 0; });
+        });
+      };
+      using enum numtracer::Parts;
+      Program result;
+      result.operations =
+          products.matrix_products(result.leaves, !has_part(&Cx::im) ? real : (has_part(&Cx::re) ? both : imaginary));
+      // Polynomials get shorter when their common factors are taken out later, and they need fewer results at the same
+      // time
+      result.cost = static_cast<std::ptrdiff_t>(number_of_operations(result.operations)) * 3 / 2;
       return result;
     }
 
@@ -567,17 +529,94 @@ namespace FunKit
       const Dressings *dressings;
       Momenta::Form form;
       Program program;
+      std::vector<SumOfVariables> sums; // that the trace depends on, see TraceInSums
+      std::vector<PowerOfSum> sum_symbols, sum_dressings;
+      const numtracer::Contraction *products = nullptr; // set if the program computes these instead of `form.trace`
+
+      // Writes the trace in sums of variables, if this makes it shorter
+      void name_sums(const std::map<int, ScalarId> &dressing_variables, const ScalarPool &pool)
+      {
+        std::map<int, ScalarId> variables, sums_and_variables;
+        for (std::size_t x = 0; x < form.symbols.size(); ++x) {
+          const ScalarKind kind = pool.node(form.symbols[x]).kind;
+          if (kind == ScalarKind::Symbol) variables.emplace(static_cast<int>(x), form.symbols[x]);
+          if (kind == ScalarKind::Symbol || kind == ScalarKind::Add)
+            sums_and_variables.emplace(static_cast<int>(x), form.symbols[x]);
+        }
+        TraceInSums other =
+            in_sums_of_variables(form.trace, sums_and_variables, variables, dressing_variables, dressings->size());
+        const auto length = [](const DressedPoly &trace) {
+          std::size_t terms = 0;
+          for (const auto &[unused, polynomial] : trace.terms)
+            terms += polynomial.terms.size();
+          return terms;
+        };
+        if (length(other.trace) >= length(form.trace)) return;
+        form.trace = std::move(other.trace);
+        sums = std::move(other.sums);
+        sum_symbols = std::move(other.symbols);
+        sum_dressings = std::move(other.dressings);
+      }
 
       // What a leaf of the program stands for
-      ScalarId input(int leaf) const
+      std::variant<ScalarId, PowerOfSum> input(int leaf) const
       {
         const auto &[kind, id, unused] = program.leaves.syms[static_cast<std::size_t>(leaf)];
-        if (kind == numtracer::SymKind::var) return form.symbols[static_cast<std::size_t>(id)];
+        const auto known = [&](int number, const auto &of_sums) {
+          return of_sums.at(static_cast<std::size_t>(number));
+        };
+        if (kind == numtracer::SymKind::var) {
+          const auto symbols = static_cast<int>(form.symbols.size());
+          if (id >= symbols) return known(id - symbols, sum_symbols);
+          return known(id, form.symbols);
+        }
         if (kind == numtracer::SymKind::inv) return dressings->inverse(id);
-        if (kind == numtracer::SymKind::dress) return dressings->scalar(id);
+        if (kind == numtracer::SymKind::dress) {
+          if (id >= dressings->size()) return known(id - dressings->size(), sum_dressings);
+          return dressings->scalar(id);
+        }
         loud_throw("NumTracer returned an unknown kind of input.");
       }
+
+      // The operations that compute the sums and their powers, about
+      std::ptrdiff_t cost_of_sums() const
+      {
+        std::ptrdiff_t result = 3 * std::ssize(sum_dressings);
+        for (const SumOfVariables &sum : sums)
+          result += 2 * std::ssize(sum.terms);
+        return result;
+      }
     };
+
+    // The values of the leaves of a program at some points. `values` gives those of a scalar, and `of_sums` keeps the
+    // values that are computed here.
+    template <class Values>
+    std::vector<const std::vector<double> *> leaf_values(const Candidate &trace, const Values &values,
+                                                         std::deque<std::vector<double>> &of_sums)
+    {
+      const auto of_power = [&](const PowerOfSum &wanted) {
+        std::vector<Complex> sum;
+        for (const auto &[variable, factor] : trace.sums[wanted.sum].terms) {
+          const std::vector<double> &own = values(variable);
+          sum.resize(own.size());
+          for (std::size_t point = 0; point < own.size(); ++point)
+            sum[point] += own[point] * Complex(factor.re, factor.im);
+        }
+        std::vector<double> &result = of_sums.emplace_back();
+        for (const Complex x : sum) {
+          const Complex power = std::pow(x, wanted.power);
+          result.push_back(wanted.imaginary ? power.imag() : power.real());
+        }
+        return &std::as_const(result);
+      };
+      std::vector<const std::vector<double> *> result;
+      for (int leaf = 0; leaf < std::ssize(trace.program.leaves.syms); ++leaf) {
+        const std::variant<ScalarId, PowerOfSum> input = trace.input(leaf);
+        const auto *power = std::get_if<PowerOfSum>(&input);
+        result.push_back(power ? of_power(*power) : &values(std::get<ScalarId>(input)));
+      }
+      return result;
+    }
 
     // The candidates for one trace, without those that another one beats in both operations and precision
     class Candidates
@@ -595,60 +634,133 @@ namespace FunKit
         });
         candidates_.push_back(std::move(candidate));
       }
-      // The one with the fewest operations, among those without avoidable rounding errors
-      const Candidate &best(double tolerable_error) const
+      // The one with the fewest operations, among those without avoidable rounding errors. The others are removed.
+      Candidate take_best(double tolerable_error)
       {
         double smallest_error = std::numeric_limits<double>::infinity();
         for (const Candidate &candidate : candidates_)
           smallest_error = std::min(smallest_error, candidate.program.rounding_error);
-        const Candidate *result = nullptr;
-        for (const Candidate &candidate : candidates_)
+        Candidate *result = nullptr;
+        for (Candidate &candidate : candidates_)
           if (!(candidate.program.rounding_error > std::max(tolerable_error, 3 * smallest_error)) &&
               (!result || candidate.program.cost < result->program.cost))
             result = &candidate;
-        return *result;
+        Candidate best = std::move(*result);
+        candidates_ = {};
+        return best;
       }
 
     private:
       std::vector<Candidate> candidates_;
     };
 
-    // Writes the operations of NumTracer to a trace or the coefficients of a table. `input` gives the position of a
-    // leaf in TracedKernel::inputs.
-    template <class Result, class Input>
-    void write_operations(const std::vector<numtracer::RInstr> &instructions, const Input &input, Result &result)
+    // Appends an operation to a trace or the coefficients of a table, and returns its position
+    template <class Result> PosIdx append(Result &result, const Operation &operation)
     {
-      const auto operand = [](int position) { return static_cast<PosIdx>(position); };
-      for (const numtracer::RInstr &instruction : instructions) {
-        const PosIdx a = operand(instruction.a), b = operand(instruction.b);
+      result.operations.push_back(operation);
+      return static_cast<PosIdx>(result.operations.size() - 1);
+    }
+    template <class Result> PosIdx append_constant(Result &result, double number)
+    {
+      result.constants.push_back(number);
+      return append(result, {Operation::Kind::Constant, static_cast<PosIdx>(result.constants.size() - 1)});
+    }
+
+    // Appends the operations of NumTracer. `leaf` appends what computes a leaf, and returns the position. The result
+    // has the positions of all operations.
+    template <class Result, class Leaf>
+    std::vector<PosIdx> write_operations(const std::vector<numtracer::RInstr> &instructions, const Leaf &leaf,
+                                         Result &result)
+    {
+      std::vector<PosIdx> positions;
+      const auto operand = [&](int instruction) { return positions[static_cast<std::size_t>(instruction)]; };
+      const auto written = [&](const numtracer::RInstr &instruction) {
         switch (instruction.op) {
         case numtracer::RCONST:
-          result.operations.push_back({Operation::Kind::Constant, static_cast<PosIdx>(result.constants.size())});
-          result.constants.push_back(instruction.value);
-          break;
+          return append_constant(result, instruction.value);
         case numtracer::RVAR:
-          result.operations.push_back({Operation::Kind::Input, input(instruction.a)});
-          break;
+          return leaf(instruction.a);
         case numtracer::RADD:
-          result.operations.push_back({Operation::Kind::Add, a, b});
-          break;
+          return append(result, {Operation::Kind::Add, operand(instruction.a), operand(instruction.b)});
         case numtracer::RMUL:
-          result.operations.push_back({Operation::Kind::Multiply, a, b});
-          break;
+          return append(result, {Operation::Kind::Multiply, operand(instruction.a), operand(instruction.b)});
         case numtracer::RNEG:
-          result.operations.push_back({Operation::Kind::Negate, a});
-          break;
+          return append(result, {Operation::Kind::Negate, operand(instruction.a)});
         default:
           loud_throw("NumTracer returned an unknown operation.");
         }
-      }
+      };
+      for (const numtracer::RInstr &instruction : instructions)
+        positions.push_back(written(instruction));
+      return positions;
     }
 
     // The position of a result of NumTracer, where a negative one stands for 0
-    std::optional<PosIdx> result_position(int root)
+    std::optional<PosIdx> result_position(int root, const std::vector<PosIdx> &positions)
     {
-      return root < 0 ? std::nullopt : std::optional(static_cast<PosIdx>(root));
+      return root < 0 ? std::nullopt : std::optional(positions[static_cast<std::size_t>(root)]);
     }
+
+    // Appends the operations for powers of sums of variables to a trace, each once
+    class SumOperations
+    {
+    public:
+      // `variable` appends the input for a variable in the sum with this number, and returns its position
+      SumOperations(const std::vector<SumOfVariables> &sums, std::function<PosIdx(ScalarId, std::size_t)> variable,
+                    TraceResult &trace)
+          : sums_(sums), variable_(std::move(variable)), trace_(trace)
+      {
+      }
+
+      PosIdx operator()(const PowerOfSum &wanted)
+      {
+        const Number result = power(wanted.sum, wanted.power);
+        return (wanted.imaginary ? result.imaginary : result.real).value();
+      }
+
+    private:
+      // The positions of the real and the imaginary part, none for 0
+      struct Number {
+        std::optional<PosIdx> real, imaginary;
+      };
+      const std::vector<SumOfVariables> &sums_;
+      std::function<PosIdx(ScalarId, std::size_t)> variable_;
+      TraceResult &trace_;
+      std::map<std::pair<std::size_t, int>, Number> known_;
+
+      Number power(std::size_t sum, int n)
+      {
+        if (const auto it = known_.find({sum, n}); it != known_.end()) return it->second;
+        const Number result = n == 1 ? value(sum) : product(power(sum, n / 2), power(sum, n - n / 2));
+        return known_[{sum, n}] = result;
+      }
+      Number value(std::size_t sum)
+      {
+        Number result;
+        for (const auto &[variable, factor] : sums_[sum].terms) {
+          const PosIdx x = variable_(variable, sum);
+          const auto add = [&](std::optional<PosIdx> &part, double number) {
+            if (number == 0) return;
+            const PosIdx term =
+                number == 1 ? x : append(trace_, {Operation::Kind::Multiply, append_constant(trace_, number), x});
+            part = part ? append(trace_, {Operation::Kind::Add, *part, term}) : term;
+          };
+          add(result.real, factor.re);
+          add(result.imaginary, factor.im);
+        }
+        return result;
+      }
+      Number product(const Number &a, const Number &b)
+      {
+        const auto multiply = [&](PosIdx x, PosIdx y) { return append(trace_, {Operation::Kind::Multiply, x, y}); };
+        const PosIdx real = multiply(a.real.value(), b.real.value());
+        if (!a.imaginary) return {real, std::nullopt};
+        const PosIdx minus = multiply(*a.imaginary, *b.imaginary);
+        const PosIdx first = multiply(*a.real, *b.imaginary), second = multiply(*a.imaginary, *b.real);
+        return {append(trace_, {Operation::Kind::Subtract, real, minus}),
+                append(trace_, {Operation::Kind::Add, first, second})};
+      }
+    };
 
     // A trace in powers of the lengths
     struct TableForm {
@@ -659,6 +771,7 @@ namespace FunKit
       };
       std::vector<Part> parts;
       numtracer::TableFillProg coefficients; // of all parts in order
+      int limit = 0;                         // see TraceFromTable, 0 for none
 
       // The operations that remain with a table
       std::ptrdiff_t cost() const
@@ -675,17 +788,21 @@ namespace FunKit
     {
       TableForm result;
       std::vector<numtracer::TableTrace> tables;
-      for (const auto &[dressings, polynomial] : trace.terms)
+      for (const auto &[dressings, polynomial] : trace.terms) {
+        const double rounding_error = numtracer::noiseThreshold(polynomial.terms);
         for (const bool imaginary : {false, true}) {
           Poly part = polynomial;
           for (auto &[monomial, coefficient] : part.terms)
             coefficient = Cx{imaginary ? coefficient.im : coefficient.re, 0};
-          std::erase_if(part.terms, [](const auto &term) { return term.second.re == 0; });
+          std::erase_if(part.terms, [&](const auto &term) { return std::abs(term.second.re) <= rounding_error; });
           for (Momenta::PowersOfLengths &powers : momenta.powers_of_lengths(part, lengths)) {
-            tables.emplace_back().coeff = powers.coefficients;
+            // The polynomials can be long. Only their number is needed after they are written as operations.
+            std::vector<Poly> none(powers.coefficients.size());
+            tables.emplace_back().coeff = std::exchange(powers.coefficients, std::move(none));
             result.parts.push_back({dressings, imaginary, std::move(powers)});
           }
         }
+      }
       std::vector<const numtracer::TableTrace *> pointers;
       for (const numtracer::TableTrace &table : tables)
         pointers.push_back(&table);
@@ -697,9 +814,8 @@ namespace FunKit
     template <class Values>
     std::vector<Complex> values_of(const Candidate &trace, const RoundingErrors &points, const Values &values)
     {
-      std::vector<const std::vector<double> *> inputs;
-      for (int leaf = 0; leaf < std::ssize(trace.program.leaves.syms); ++leaf)
-        inputs.push_back(&values(trace.input(leaf)));
+      std::deque<std::vector<double>> of_sums;
+      const std::vector<const std::vector<double> *> inputs = leaf_values(trace, values, of_sums);
       const numtracer::GenProg &operations = trace.program.operations;
       const std::vector<int> roots{operations.root, operations.rootIm};
       const std::vector<std::vector<double>> parts = points.results(operations.ins, roots, inputs);
@@ -743,23 +859,31 @@ namespace FunKit
       int form;
     };
     // None if the terms have different dimensions, or if none has a high power of the momenta
-    std::optional<Dimensions> dimensions_of_long(const Momenta::Form &form, std::span<const ScalarId> lengths,
+    std::optional<Dimensions> dimensions_of_long(const Candidate &trace, std::span<const ScalarId> lengths,
                                                  const ScalarPool &pool)
     {
       constexpr int high = 8; // 10^4 to this power is still far from the largest number in single precision, 3 10^38
       Dimensions result{{}, 0};
       std::vector<bool> known;
-      for (const ScalarId symbol : form.symbols) {
-        const std::optional<Rational> own = dimension(symbol, lengths, pool);
+      const auto add = [&](const std::optional<Rational> &own) {
         known.push_back(own && own->is_integer());
         result.symbols.push_back(known.back() ? static_cast<int>(own->num()) : 0);
+      };
+      for (const ScalarId symbol : trace.form.symbols)
+        add(dimension(symbol, lengths, pool));
+      for (const PowerOfSum &symbol : trace.sum_symbols) {
+        const SumOfVariables &sum = trace.sums[symbol.sum];
+        const std::optional<Rational> of_first = dimension(sum.terms.front().first, lengths, pool);
+        const bool all_same = std::ranges::all_of(
+            sum.terms, [&](const auto &term) { return dimension(term.first, lengths, pool) == of_first; });
+        add(all_same ? of_first : std::nullopt);
       }
       std::optional<int> of_all;
       int highest = 0;
-      for (const auto &[dressings, polynomial] : form.trace.terms)
+      for (const auto &[dressings, polynomial] : trace.form.trace.terms)
         for (const auto &[monomial, coefficient] : polynomial.terms) {
           int power = 0;
-          for (std::size_t x = 0; x < form.symbols.size(); ++x) {
+          for (std::size_t x = 0; x < known.size(); ++x) {
             const int exponent = monomial.e[static_cast<int>(x)];
             if (exponent != 0 && !known[x]) return std::nullopt;
             power += exponent * result.symbols[x];
@@ -775,14 +899,25 @@ namespace FunKit
     }
 
     // Smaller results of RoundingErrors do not matter. In double precision, the error is smaller by 2^-29.
-    double tolerable_error(bool single_precision) { return single_precision ? 3e-5 : 1e-2; }
+    double tolerable_error(bool single_precision) { return single_precision ? 3e-5 : 1e-1; }
 
-    // A table may lose this much where the momentum of a line is small, as at the second kind of points of
-    // RoundingErrors. This is 10^-6 of the volume that is integrated over. In double precision.
-    constexpr double tolerable_error_of_table = 1e-6;
+    // Where the momentum k of a line is small, a table loses digits, the more the smaller k is. A limit L of
+    // TraceFromTable means that it is not used for k^2 < l^2/L, with the loop momentum l: 10^-6 of the volume that is
+    // integrated over for L = 10^3, and 10^-4 for L = 10^2. In double precision.
+    constexpr int limits_of_tables[] = {1000, 100};
+    // It may lose this much at its limit, and has none if it loses less than the second at the first one
+    constexpr double tolerable_error_at_limit = 1e-5, tolerable_error_without_limit = 1e-6;
 
-    // The forms of traces with this many terms together are compared at the same time. They need about 1 kB per term
-    constexpr std::size_t terms_in_batch = 300'000;
+    // Forms of a trace whose values differ by more are not the same function
+    constexpr double tolerable_difference = 1e-6;
+
+    // The forms of traces with this many terms together are made at the same time, and forms with the second number of
+    // terms together, or a single one, are compared at the same time. They need about 1 kB per term.
+    constexpr std::size_t terms_in_batch = 300'000, terms_compared = 3'000'000;
+    // Shorter traces need fewer operations than any products of matrices
+    constexpr std::size_t fewest_terms_for_matrices = 300;
+    // With a table, the other forms are only used near its limits, so it is not worth hours to make long ones shorter
+    constexpr std::size_t most_terms_in_cosines = 20'000;
 
     // An entry of a table is worth reading if it saves this many operations: memory is slower than arithmetic
     constexpr std::ptrdiff_t cost_of_entry = 8;
@@ -895,9 +1030,12 @@ namespace FunKit
     for (const NamedScalar &scalar : names.scalars())
       meaning.emplace(scalar.symbol, scalar.definition);
     // An input of a form without the names that were introduced here
+    std::unordered_map<ScalarId, ScalarId> known;
     const auto without_names = [&](ScalarId scalar) {
-      if (const auto it = meaning.find(scalar); it != meaning.end()) scalar = it->second;
-      return all_lines.empty() ? scalar : without_lines(scalar, all_lines, momenta, pool);
+      const auto [it, is_new] = known.try_emplace(scalar, scalar);
+      if (!is_new) return it->second;
+      if (const auto of_name = meaning.find(scalar); of_name != meaning.end()) scalar = of_name->second;
+      return it->second = all_lines.empty() ? scalar : without_lines(scalar, all_lines, momenta, pool);
     };
 
     // Writing the operations is the slow part. The forms of all traces would need too much memory together.
@@ -905,51 +1043,161 @@ namespace FunKit
     std::vector<Candidates> candidates(sums.size());
     const std::vector<ScalarId> all_of_frame = all_lengths(given, pool);
     RoundingErrors rounding_errors(given, pool);
-    const auto add_candidates = [&](const ContractedSums &contraction, std::span<const std::size_t> traces) {
-      std::vector<DressedPoly> own;
-      for (const std::size_t trace : traces)
-        own.push_back(contraction.sums[trace]);
-      std::vector<std::pair<std::size_t, Candidate>> forms;
-      std::vector<std::vector<Momenta::Form>> of_traces = contraction.momenta.forms(own);
-      for (std::size_t i = 0; i < traces.size(); ++i)
-        for (Momenta::Form &form : of_traces[i]) {
-          // A factor such as 1/(L^2 S^5) would be compensated by equally high powers in the trace, which can leave the
-          // range of numbers. The first form of a trace has no factor.
-          if (dimension(form.factor, all_of_frame, pool).value_or(0) < -2) continue;
-          forms.push_back({traces[i], {&contraction.dressings, std::move(form), {}}});
-        }
+    std::vector<std::optional<RoundingErrors::Results>> as_contracted(sums.size());
+    const auto sampled = [&](ScalarId scalar) -> const std::vector<double> & {
+      return rounding_errors.values(without_names(scalar));
+    };
+    using FormOfTrace = std::pair<std::size_t, Candidate>;
+    const auto add_candidates = [&](const ContractedSums &contraction, std::vector<FormOfTrace> forms) {
+      const std::map<int, ScalarId> dressing_variables = contraction.dressings.variables();
       const auto for_each_form = [&](const auto &f) {
         parallel_for(std::ssize(forms), 1, forms.size() > 1, [&](std::int64_t i) {
           f(forms[static_cast<std::size_t>(i)].second, static_cast<std::size_t>(i));
         });
       };
       for_each_form([&](Candidate &candidate, std::size_t) {
+        if (candidate.products) {
+          candidate.program = program(*candidate.products, candidate.form.trace);
+          return;
+        }
+        candidate.name_sums(dressing_variables, pool);
         candidate.program = program(candidate.form, candidate.form.factor != one);
+        candidate.program.cost += candidate.cost_of_sums();
       });
-      std::vector<std::vector<const std::vector<double> *>> inputs(forms.size());
-      for (std::size_t i = 0; i < forms.size(); ++i) {
-        const Candidate &candidate = forms[i].second;
-        for (int leaf = 0; leaf < std::ssize(candidate.program.leaves.syms); ++leaf)
-          inputs[i].push_back(&rounding_errors.values(without_names(candidate.input(leaf))));
-      }
+      std::deque<std::vector<double>> of_sums;
+      std::vector<std::vector<const std::vector<double> *>> inputs;
+      for (const auto &[trace, candidate] : forms)
+        inputs.push_back(leaf_values(candidate, sampled, of_sums));
+      std::vector<const std::vector<double> *> factors;
+      for (const auto &[trace, candidate] : forms)
+        factors.push_back(&sampled(candidate.form.factor));
+      std::vector<RoundingErrors::Results> results(forms.size());
       for_each_form([&](Candidate &candidate, std::size_t i) {
-        candidate.program.rounding_error = rounding_errors.of(candidate.program.operations, inputs[i]);
+        results[i] = rounding_errors.run(candidate.program.operations, inputs[i]);
+        candidate.program.rounding_error = rounding_errors.of(results[i]);
+        for (std::vector<Complex> *parts : {&results[i].exact, &results[i].rounded})
+          std::ranges::transform(*parts, *factors[i], parts->begin(), std::multiplies());
       });
-      for (auto &[trace, candidate] : forms)
+      // The first form is the trace as it was contracted. Another one can differ from it, since the steps to it lose
+      // terms that are smaller than their rounding errors.
+      for (std::size_t i = 0; i < forms.size(); ++i) {
+        auto &[trace, candidate] = forms[i];
+        if (!as_contracted[trace])
+          as_contracted[trace] = std::move(results[i]);
+        else if (rounding_errors.difference(results[i], *as_contracted[trace]) > tolerable_difference)
+          continue;
         candidates[trace].add(std::move(candidate));
+      }
     };
     for (const auto &[contraction, traces] : for_traces)
       for (std::span<const std::size_t> left = traces; !left.empty();) {
-        std::size_t batch = 0;
-        for (std::size_t terms = 0; batch < left.size() && terms < terms_in_batch; ++batch)
-          for (const auto &[dressings, polynomial] : contraction->sums[left[batch]].terms)
-            terms += polynomial.terms.size();
-        add_candidates(*contraction, left.first(batch));
-        left = left.subspan(batch);
+        std::vector<DressedPoly> batch;
+        for (std::size_t terms = 0; batch.size() < left.size() && terms < terms_in_batch;) {
+          batch.push_back(contraction->sums[left[batch.size()]]);
+          terms += number_of_terms(batch.back());
+        }
+        std::vector<FormOfTrace> forms;
+        std::size_t terms = 0;
+        const std::size_t most_terms = kernel.lengths ? most_terms_in_cosines : std::numeric_limits<std::size_t>::max();
+        std::vector<std::vector<Momenta::Form>> of_traces = contraction->momenta.forms(batch, most_terms);
+        for (std::size_t i = 0; i < batch.size(); ++i)
+          for (Momenta::Form &form : of_traces[i]) {
+            // A factor such as 1/(L^2 S^5) would be compensated by equally high powers in the trace, which can leave
+            // the range of numbers. The first form of a trace has no factor.
+            if (dimension(form.factor, all_of_frame, pool).value_or(0) < -2) continue;
+            const std::size_t length = number_of_terms(form.trace);
+            if (!forms.empty() && terms + length > terms_compared) {
+              add_candidates(*contraction, std::exchange(forms, {}));
+              terms = 0;
+            }
+            terms += length;
+            Candidate candidate{&contraction->dressings, std::move(form), {}, {}, {}, {}};
+            // The first form is the trace as it was contracted
+            if (&form == &of_traces[i].front() && length > fewest_terms_for_matrices) {
+              Candidate with_matrices = candidate;
+              with_matrices.products = &contraction->contractions[left[i]];
+              forms.push_back({left[i], std::move(candidate)});
+              candidate = std::move(with_matrices);
+            }
+            forms.push_back({left[i], std::move(candidate)});
+          }
+        add_candidates(*contraction, std::move(forms));
+        left = left.subspan(batch.size());
       }
-    std::vector<const Candidate *> best;
-    for (const Candidates &of_trace : candidates)
-      best.push_back(&of_trace.best(tolerable_error(lengths.single_precision)));
+    // From here on, only the tables need the traces
+    for (ContractedSums &contraction : contracted) {
+      contraction.contractions = {};
+      if (std::ranges::find(for_tables, &contraction, &Contraction::sums) == for_tables.end()) contraction.sums = {};
+    }
+    std::vector<Candidate> best;
+    for (Candidates &of_trace : candidates)
+      best.push_back(of_trace.take_best(tolerable_error(lengths.single_precision)));
+
+    // Tables for the traces that are shorter with one, of several the one that can be used at the most points, and then
+    // the one whose coefficients take the fewest operations
+    struct TableCandidate {
+      std::size_t trace;
+      const ContractedSums *contraction;
+    };
+    std::vector<TableCandidate> tables;
+    for (const auto &[contraction, traces] : for_tables)
+      for (const std::size_t t : traces)
+        tables.push_back({t, contraction});
+    std::vector<std::optional<TableForm>> table_forms(tables.size()); // none if the trace is shorter without
+    parallel_for(std::ssize(tables), 1, tables.size() > 1, [&](std::int64_t i) {
+      const auto &[trace, contraction] = tables[i];
+      TableForm table = table_form(contraction->sums[trace], contraction->momenta, *kernel.lengths);
+      // Products of matrices keep many results in memory too
+      const auto entries = best[trace].products ? 0 : std::ssize(table.coefficients.roots);
+      if (lengths.single_precision || table.cost() + cost_of_entry * entries < best[trace].program.cost)
+        table_forms[i] = std::move(table);
+    });
+    for (ContractedSums &contraction : contracted)
+      contraction.sums = {};
+    std::vector<std::size_t> usable_tables;
+    for (std::size_t i = 0; i < tables.size(); ++i)
+      if (table_forms[i]) usable_tables.push_back(i);
+    if (!lengths.single_precision) {
+      // Near the momentum k = 0 of a line, the terms of a table cancel up to a rest of the order of k^2, which powers
+      // of 1/k^2 make large again. The other forms can be written in the components of k and have no such terms.
+      std::set<ScalarId> inverse_squares;
+      for (const std::size_t i : usable_tables)
+        for (const TableForm::Part &part : table_forms[i]->parts)
+          for (const auto &[square, power] : part.powers.inverses)
+            inverse_squares.insert(without_names(tables[i].contraction->dressings.inverse(square)));
+      const std::vector squares(inverse_squares.begin(), inverse_squares.end());
+      const auto error_of = [&](std::size_t i, RoundingErrors &points) {
+        const auto &[trace, contraction] = tables[i];
+        const auto values = [&](ScalarId scalar) -> const std::vector<double> & {
+          return points.values(without_names(scalar));
+        };
+        const std::vector<Complex> exact = values_of(best[trace], points, values);
+        const std::vector<Complex> from_table =
+            values_of(*table_forms[i], contraction->momenta, contraction->dressings, *kernel.lengths, points, values);
+        return points.difference(from_table, exact);
+      };
+      std::vector<std::size_t> inexact = usable_tables;
+      for (const int limit : limits_of_tables) {
+        if (inexact.empty()) break;
+        RoundingErrors at_limit(given, squares, kernel.lengths->loop, 1. / limit, pool);
+        std::erase_if(inexact, [&](std::size_t i) {
+          const double error = error_of(i, at_limit);
+          const bool everywhere = limit == limits_of_tables[0] && error <= tolerable_error_without_limit;
+          table_forms[i]->limit = everywhere ? 0 : limit;
+          return error <= tolerable_error_at_limit;
+        });
+      }
+      std::erase_if(usable_tables, [&](std::size_t i) { return std::ranges::find(inexact, i) != inexact.end(); });
+    }
+    std::vector<std::optional<std::size_t>> best_table(sums.size());
+    for (const std::size_t i : usable_tables) {
+      std::optional<std::size_t> &b = best_table[tables[i].trace];
+      const auto cost = [&](std::size_t form) {
+        const int limit = table_forms[form]->limit;
+        return std::pair(limit == 0 ? 0. : 1. / limit, table_forms[form]->coefficients.ins.size());
+      };
+      if (!b || cost(i) < cost(*b)) b = i;
+    }
 
     // Long traces in single precision are computed for momenta divided by this length
     const std::vector<ScalarId> scaled =
@@ -970,90 +1218,52 @@ namespace FunKit
       if (it == kernel.inputs.end()) it = kernel.inputs.insert(it, scalar);
       return known->second = static_cast<PosIdx>(it - kernel.inputs.begin());
     };
-    for (const Candidate *candidate : best) {
-      const Momenta::Form &form = candidate->form;
-      const numtracer::GenProg &operations = candidate->program.operations;
+    for (const Candidate &candidate : best) {
+      const Momenta::Form &form = candidate.form;
+      const numtracer::GenProg &operations = candidate.program.operations;
       std::optional<Dimensions> dimensions;
-      if (!scaled.empty()) dimensions = dimensions_of_long(form, scaled, pool);
-      const auto input = [&](int leaf) {
-        const auto &[kind, id, unused] = candidate->program.leaves.syms[static_cast<std::size_t>(leaf)];
+      if (!scaled.empty()) dimensions = dimensions_of_long(candidate, scaled, pool);
+      TraceResult &trace = kernel.traces.emplace_back();
+      trace.matrix_products = candidate.products != nullptr;
+      const auto input = [&](ScalarId scalar, int power) {
+        return append(trace, {Operation::Kind::Input, input_of(scalar, power)});
+      };
+      std::vector<int> dimensions_of_sums(candidate.sums.size());
+      if (dimensions)
+        for (std::size_t i = 0; i < candidate.sum_symbols.size(); ++i)
+          dimensions_of_sums[candidate.sum_symbols[i].sum] = dimensions->symbols[form.symbols.size() + i];
+      const auto variable = [&](ScalarId scalar, std::size_t sum) { return input(scalar, dimensions_of_sums[sum]); };
+      SumOperations sum_operations(candidate.sums, variable, trace);
+      const auto leaf = [&](int number) {
+        const auto &[kind, id, unused] = candidate.program.leaves.syms[static_cast<std::size_t>(number)];
         int power = 0;
         if (dimensions && kind == numtracer::SymKind::var) power = dimensions->symbols[static_cast<std::size_t>(id)];
         if (dimensions && kind == numtracer::SymKind::inv) power = -2;
-        return input_of(candidate->input(leaf), power);
+        const std::variant<ScalarId, PowerOfSum> meaning = candidate.input(number);
+        if (const auto *scalar = std::get_if<ScalarId>(&meaning)) return input(*scalar, power);
+        return sum_operations(std::get<PowerOfSum>(meaning));
       };
-      TraceResult &trace = kernel.traces.emplace_back();
-      write_operations(operations.ins, input, trace);
-      trace.real = result_position(operations.root);
-      trace.imaginary = result_position(operations.rootIm);
+      const std::vector<PosIdx> operation_positions = write_operations(operations.ins, leaf, trace);
+      trace.real = result_position(operations.root, operation_positions);
+      trace.imaginary = result_position(operations.rootIm, operation_positions);
       if (form.factor == one && (!dimensions || dimensions->form == 0)) continue;
-      const auto factor = static_cast<PosIdx>(trace.operations.size());
-      trace.operations.push_back({Operation::Kind::Input, input_of(form.factor, dimensions ? -dimensions->form : 0)});
+      const PosIdx factor = input(form.factor, dimensions ? -dimensions->form : 0);
       for (std::optional<PosIdx> *part : {&trace.real, &trace.imaginary})
-        if (*part) {
-          trace.operations.push_back({Operation::Kind::Multiply, factor, **part});
-          *part = static_cast<PosIdx>(trace.operations.size() - 1);
-        }
+        if (*part) *part = append(trace, {Operation::Kind::Multiply, factor, **part});
     }
 
-    // Tables for the traces that are shorter with one, of several the one whose coefficients take the fewest operations
-    struct TableCandidate {
-      std::size_t trace;
-      const ContractedSums *contraction;
-    };
-    std::vector<TableCandidate> tables;
-    for (const auto &[contraction, traces] : for_tables)
-      for (const std::size_t t : traces)
-        tables.push_back({t, contraction});
-    std::vector<TableForm> table_forms(tables.size());
-    parallel_for(std::ssize(tables), 1, tables.size() > 1, [&](std::int64_t i) {
-      const auto &[trace, contraction] = tables[i];
-      table_forms[i] = table_form(contraction->sums[trace], contraction->momenta, *kernel.lengths);
-    });
-    std::vector<std::size_t> usable_tables(tables.size());
-    std::iota(usable_tables.begin(), usable_tables.end(), std::size_t(0));
-    if (!lengths.single_precision) {
-      std::erase_if(usable_tables, [&](std::size_t i) {
-        const auto cost = table_forms[i].cost() + cost_of_entry * std::ssize(table_forms[i].coefficients.roots);
-        return cost >= best[tables[i].trace]->program.cost;
-      });
-      // Near the momentum k = 0 of a line, the terms of a table cancel up to a rest of the order of k^2, which powers
-      // of 1/k^2 make large again. The other forms can be written in the components of k and have no such terms.
-      std::set<ScalarId> inverse_squares;
-      for (const std::size_t i : usable_tables)
-        for (const TableForm::Part &part : table_forms[i].parts)
-          for (const auto &[square, power] : part.powers.inverses)
-            inverse_squares.insert(without_names(tables[i].contraction->dressings.inverse(square)));
-      RoundingErrors small_momenta(given, std::vector(inverse_squares.begin(), inverse_squares.end()),
-                                   kernel.lengths->loop, pool);
-      const auto values = [&](ScalarId scalar) -> const std::vector<double> & {
-        return small_momenta.values(without_names(scalar));
-      };
-      std::erase_if(usable_tables, [&](std::size_t i) {
-        const auto &[trace, contraction] = tables[i];
-        const std::vector<Complex> exact = values_of(*best[trace], small_momenta, values);
-        const std::vector<Complex> from_table = values_of(table_forms[i], contraction->momenta, contraction->dressings,
-                                                          *kernel.lengths, small_momenta, values);
-        return small_momenta.difference(from_table, exact) > tolerable_error_of_table;
-      });
-    }
-    std::vector<std::optional<std::size_t>> best_table(sums.size());
-    for (const std::size_t i : usable_tables) {
-      std::optional<std::size_t> &b = best_table[tables[i].trace];
-      if (!b || table_forms[i].coefficients.ins.size() < table_forms[*b].coefficients.ins.size()) b = i;
-    }
     if (std::ranges::none_of(best_table, [](const auto &b) { return b.has_value(); })) return;
     for (const std::optional<std::size_t> &b : best_table) {
       std::optional<TraceFromTable> &result = kernel.tables.emplace_back();
       if (!b) continue;
-      const auto &[parts, coefficients] = table_forms[*b];
+      const auto &[parts, coefficients, limit] = *table_forms[*b];
       const ContractedSums &contraction = *tables[*b].contraction;
       result.emplace();
-      const auto input = [&](int leaf) {
-        const int symbol = std::get<1>(coefficients.env.syms[static_cast<std::size_t>(leaf)]);
-        return input_of(contraction.momenta.meaning(symbol));
+      const auto leaf = [&](int number) {
+        const int symbol = std::get<1>(coefficients.env.syms[static_cast<std::size_t>(number)]);
+        return append(*result, {Operation::Kind::Input, input_of(contraction.momenta.meaning(symbol))});
       };
-      write_operations(coefficients.ins, input, *result);
+      const std::vector<PosIdx> operation_positions = write_operations(coefficients.ins, leaf, *result);
       auto root = coefficients.roots.begin();
       for (const auto &[factors, imaginary, powers] : parts) {
         TraceFromTable::Part &part = result->parts.emplace_back();
@@ -1065,9 +1275,17 @@ namespace FunKit
         for (const auto &[square, power] : powers.inverses)
           part.inverses.push_back({input_of(contraction.dressings.inverse(square)), power});
         for (std::size_t i = 0; i < powers.coefficients.size(); ++i)
-          part.coefficients.push_back(result_position(*root++));
+          part.coefficients.push_back(result_position(*root++, operation_positions));
       }
+      if (limit == 0) continue;
+      std::set<PosIdx> inverses;
+      for (const TraceFromTable::Part &part : result->parts)
+        for (const TraceFromTable::InverseSquare &inverse : part.inverses)
+          inverses.insert(inverse.input);
+      result->limited_inverses.assign(inverses.begin(), inverses.end());
+      result->limit = limit;
     }
+    kernel.tables.resize(kernel.traces.size());
   }
 } // namespace FunKit
 

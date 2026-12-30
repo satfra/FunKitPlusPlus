@@ -288,7 +288,7 @@ TEST_CASE("Values for variables of the frame are put into it", "[frames][kernels
 TEST_CASE("Mistakes in a kernel", "[frames][kernels]")
 {
   const std::string good = "contracts = [\"trace\"]\nbackend = \"form\"\nframe = \"prop\"\n";
-  kernel_fails("backend = \"form\"\nframe = \"prop\"", "'contracts' is missing.");
+  kernel_fails("backend = \"form\"\nframe = \"prop\"", "'contracts' or 'outputs' is missing.");
   kernel_fails("contracts = [\"trace\"]\nframe = \"prop\"", "'backend' is missing.");
   kernel_fails("contracts = [\"trace\"]\nbackend = \"form\"", "'frame' is missing.");
   kernel_fails("contracts = [\"x\"]\nbackend = \"form\"\nframe = \"prop\"",

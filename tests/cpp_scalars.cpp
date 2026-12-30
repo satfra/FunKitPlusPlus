@@ -32,7 +32,8 @@ namespace
 equation = [ { name = "E", terms = [ ] } ]
 [symbols]
 parameters = ["a", "b", "c", "x1", "x2", "x3", "x4", "x5", "double", "sqrt"]
-functions = ["ZA[p]", "ZB[p]", "ZC[p]", "V[x, y]", "W[x, y]", "h[]"]
+functions = ["ZA[p]", "ZB[p]", "ZC[p]", "V[x, y]", "W[x, y]", "S[x, y]", "h[]"]
+symmetric_functions = ["S"]
 )toml")));
     FunKit::ScalarPool pool = setup.theory->pool;
 
@@ -133,6 +134,13 @@ TEST_CASE("Scalars in C++", "[emit][cpp_scalars]")
   CHECK(f.expression("a - 1") == "-1. + a");
   CHECK(f.expression("b - a") == "b - a");
   CHECK(f.expression("a/2 - 2 b") == "0.5 * a - 2. * b");
+  CHECK(f.expression("2/3") == "2. / 3.");
+  CHECK(f.expression("-2/3") == "-2. / 3.");
+  CHECK(f.expression("a/3 - 6/7 b c - 1/3") == "-1. / 3. + 1. / 3. * a - 6. / 7. * b * c");
+  CHECK(f.expression("2 a/(3 b)") == "2. / 3. * a / b");
+  CHECK(f.expression("a/50") == "0.02 * a"); // the decimal is shorter
+  CHECK(f.expression("a/997") == "1. / 997. * a");
+  CHECK(f.expression("a/1009") == "0.0009910802775024777 * a"); // the denominator is too large
   CHECK(f.expression("-a b") == "-a * b");
   CHECK(f.expression("1/a") == "1. / a");
   CHECK(f.expression("-1/a") == "-1. / a");
@@ -160,6 +168,10 @@ TEST_CASE("Shared parts are computed once", "[emit][cpp_scalars]")
   const FunKit::CppScalars dressings = f.written({"a ZA[a]", "b ZA[a]", "ZA[b]"});
   CHECK(dressings.definitions == Strings{"const auto s_1 = ZA(a);"});
   CHECK(dressings.expressions == Strings{"a * s_1", "b * s_1", "ZA(b)"});
+
+  const FunKit::CppScalars symmetric = f.written({"a S[a, b]", "c S[b, a]"});
+  CHECK(symmetric.definitions == Strings{"const auto s_1 = S(a, b);"});
+  CHECK(symmetric.expressions == Strings{"a * s_1", "c * s_1"});
 
   // Not worth a name
   CHECK(f.written({"ZA[a b]", "V[a b, c]"}).definitions.empty());
@@ -387,8 +399,8 @@ TEST_CASE("The scalars of the QCD flows compile", "[emit][cpp_scalars]")
 
     std::vector<FunKit::ScalarId> scalars = kernel.inputs;
     for (const FunKit::KernelOutput &output : kernel.outputs)
-      for (const auto &[coefficient, trace] : output.terms) {
-        const auto [real, imaginary] = complex_parts(coefficient, kernel.scalars);
+      for (const FunKit::KernelOutput::Term &term : output.terms) {
+        const auto [real, imaginary] = complex_parts(term.coefficient, kernel.scalars);
         scalars.insert(scalars.end(), {real, imaginary});
       }
     check_compiled(scalars, kernel.scalars, variables, functions);

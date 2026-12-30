@@ -26,7 +26,8 @@ namespace
     const auto used = table.add(terms, f.pool);
     Complex after = 0;
     std::string text;
-    for (const auto &[coefficient, trace] : used) {
+    for (const auto &[coefficient, trace, real_part] : used) {
+      REQUIRE_FALSE(real_part);
       REQUIRE(f.pool.to_text(table.traces().at(trace).coefficient) == "1");
       after += f.scalar(coefficient) * f.value({table.traces().at(trace)});
       text += (text.empty() ? "" : " + ") + f.pool.to_text(coefficient) + " #" + std::to_string(trace);

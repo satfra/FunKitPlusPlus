@@ -1,5 +1,7 @@
+#include <algorithm>
 #include <memory>
 #include <set>
+#include <span>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -151,6 +153,20 @@ namespace FunKit
       }
     }
 
+    // Throws if a rule is for an equation that has no rules
+    void check_equations_of_rules(std::span<const Rule> rules, std::span<const EquationSpec> equations)
+    {
+      for (const Rule &rule : rules)
+        for (const std::string &name : rule.equations) {
+          const auto equation = std::ranges::find(equations, name, &EquationSpec::name);
+          const std::string where = "'equations' of " + rule.place + " names '" + name + "', ";
+          if (equation == equations.end())
+            throw InputError(
+                where + "but there is no such equation (known: " + join(equations, ", ", &EquationSpec::name) + ").");
+          if (!equation->has_diagrams()) throw InputError(where + "which has no rules, as it has no contractions.");
+        }
+    }
+
     Input read_entries(const InputFiles &files)
     {
       const json &data = files.merged;
@@ -226,6 +242,7 @@ namespace FunKit
       file_by_file("equation", [&](const json &equations) {
         read_equations(equations, setup, shared, *theory, input.equations, input.kernels);
       });
+      check_equations_of_rules(theory->rules.rules(), input.equations);
       file_by_file("kernel", [&](const json &kernels) {
         read_kernels(kernels, input.equations, std::nullopt, *theory, shared.kernels, input.kernels);
       });

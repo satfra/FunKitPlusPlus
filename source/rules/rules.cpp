@@ -69,14 +69,31 @@ namespace FunKit
       if (!extend(extend)) return std::nullopt;
       return legs;
     }
+
+    bool for_all_equations(const Rule &rule) { return rule.set.empty() && rule.equations.empty(); }
+
+    // Where both rules are used, for an error message; none if there is no such equation
+    std::optional<std::string> shared_place(const Rule &a, const Rule &b)
+    {
+      if (for_all_equations(a) && for_all_equations(b)) return "";
+      if (!a.set.empty() && a.set == b.set) return " in this set";
+      const auto shared = std::ranges::find_first_of(a.equations, b.equations);
+      if (shared == a.equations.end()) return std::nullopt;
+      return " in the equation '" + *shared + "'";
+    }
   } // namespace
+
+  bool RuleSelection::has(const Rule &rule) const
+  {
+    return for_all_equations(rule) || std::ranges::find(rule.equations, equation) != rule.equations.end() ||
+           (!rule.set.empty() && std::ranges::find(sets, rule.set) != sets.end());
+  }
 
   void RuleTable::add(Rule rule)
   {
     for (const PosIdx other : for_object(rule.object, rule.fields))
-      if (rules_[other].set == rule.set && rules_[other].conditions == rule.conditions)
-        throw InputError(rules_[other].place + " is already for this object and these fields" +
-                         (rule.set.empty() ? "" : " in this set") +
+      if (const auto place = shared_place(rules_[other], rule); place && rules_[other].conditions == rule.conditions)
+        throw InputError(rules_[other].place + " is already for this object and these fields" + *place +
                          (rule.conditions.empty() ? "." : " at these momenta."));
     std::vector<FieldIdx> content = rule.fields;
     std::ranges::sort(content);
@@ -100,17 +117,15 @@ namespace FunKit
   }
 
   std::vector<PosIdx> RuleTable::find(KeyT object, const std::vector<FieldIdx> &fields,
-                                      std::span<const std::string> sets) const
+                                      const RuleSelection &selection) const
   {
-    std::vector<PosIdx> from_sets, others;
+    std::vector<PosIdx> for_equation, from_sets, others;
     for (const PosIdx position : for_object(object, fields)) {
-      const std::string &set = rules_[position].set;
-      if (set.empty())
-        others.push_back(position);
-      else if (std::ranges::find(sets, set) != sets.end())
-        from_sets.push_back(position);
+      const Rule &rule = rules_[position];
+      if (selection.has(rule))
+        (!rule.equations.empty() ? for_equation : !rule.set.empty() ? from_sets : others).push_back(position);
     }
-    return from_sets.empty() ? others : from_sets;
+    return !for_equation.empty() ? for_equation : !from_sets.empty() ? from_sets : others;
   }
 
   std::vector<std::vector<FieldIdx>> RuleTable::contents(KeyT object) const
@@ -132,11 +147,11 @@ namespace FunKit
   }
 
   std::optional<RuleMatch> RuleTable::match(const Setup &setup, const Object &object, std::span<const Momentum> momenta,
-                                            const MomentumSpace &space, std::span<const std::string> sets) const
+                                            const MomentumSpace &space, const RuleSelection &selection) const
   {
     const std::vector<FieldIdx> fields = fields_of(object);
     std::optional<RuleMatch> result;
-    for (const PosIdx position : find(object.type, fields, sets)) {
+    for (const PosIdx position : find(object.type, fields, selection)) {
       const Rule &rule = rules_[position];
       if (result && rule.conditions.empty()) continue;
       auto legs = assign_legs(

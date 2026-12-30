@@ -139,11 +139,25 @@ namespace FunKit
     friend bool operator==(const ContractRef &, const ContractRef &) = default;
   };
 
+  /// @brief A result of a kernel that the input gives as a formula: one of the `outputs` of a kernel.
+  struct OutputFormula {
+    /// @brief A contraction times a factor.
+    struct Term {
+      ScalarId factor;         ///< in the external momenta, the variables of the frame, parameters and functions
+      ContractRef contraction; ///< the contraction
+      PosIdx element = 0;      ///< with a basis, one of its ContractSpec::elements
+      bool real_part = false;  ///< whether it is only the real part of this product; then the factor may be complex
+    };
+    std::string name;                 ///< unique in the kernel
+    std::vector<Term> integrand;      ///< the terms with a contraction, which are integrated over the loop momentum
+    std::optional<ScalarId> constant; ///< the sum of the others, which is added to the integral; none for 0
+  };
+
   /**
    * @brief A C++ function that computes contractions: an [[equation.kernel]] entry of the input, for contractions of
    * this equation, or a [[kernel]] entry, for those of any equations.
    *
-   * Its arguments are the frame's variables, then `arguments`. Each element of each contraction is one output.
+   * Its arguments are the frame's variables, then `arguments`.
    */
   struct KernelSpec {
     std::string name;                   ///< unique within the run; the name of the function's file
@@ -158,9 +172,13 @@ namespace FunKit
     /// not use all of them. With `diffrg`, also the frame's parameters.
     std::vector<KernelArgument> arguments;
     std::optional<DiffrgSettings> diffrg; ///< how DiFfRG integrates the kernel; none for a plain function
+    /// The results, with scalars in Theory::pool. If empty, each element of each contraction is one.
+    std::vector<OutputFormula> outputs = {};
 
     /// @brief The equations it has contractions of, as positions in Input::equations, in the order of `contracts`.
     std::vector<PosIdx> equations() const;
+    /// @brief Whether a result needs this element of one of `contracts`.
+    bool needs(const ContractRef &contraction, PosIdx element) const;
   };
 
   /**
@@ -183,7 +201,7 @@ namespace FunKit
     /// the correlation function with its legs in this order.
     std::vector<PosIdx> derivative_order;
     std::string routing_anchor = default_routing_anchor; ///< the object type that carries a bare loop momentum
-    std::vector<std::string> rules;                      ///< the sets of rules it uses besides the rules in none
+    std::vector<std::string> rules;                      ///< the sets of rules it lists
     ElaborationContext context;          ///< the names of the momenta, in leg order, and the index labels, leg by leg
     std::vector<ContractSpec> contracts; ///< what to contract the result with
 

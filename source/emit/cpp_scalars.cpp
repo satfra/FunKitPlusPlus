@@ -1,13 +1,13 @@
 #include "emit/cpp_scalars.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <map>
 #include <numbers>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <utility>
 
@@ -30,8 +30,9 @@ namespace FunKit
     class Writer
     {
     public:
-      Writer(ScalarPool &pool, NumberType type, const std::map<std::string, std::string> &shared_grids)
-          : pool_(pool), type_(type), shared_grids_(shared_grids)
+      Writer(ScalarPool &pool, NumberType type, const std::map<std::string, std::string> &shared_grids,
+             const std::set<std::string> &looked_up)
+          : pool_(pool), type_(type), shared_grids_(shared_grids), looked_up_(looked_up)
       {
       }
 
@@ -45,6 +46,7 @@ namespace FunKit
           code.definitions_needed.push_back(definitions_.size());
         }
         code.definitions = std::move(definitions_);
+        code.function_values = function_values_;
         return code;
       }
 
@@ -64,6 +66,8 @@ namespace FunKit
       ScalarPool &pool_;
       const NumberType type_;
       const std::map<std::string, std::string> &shared_grids_;
+      const std::set<std::string> &looked_up_;
+      std::size_t function_values_ = 0;
       const EvaluationPoint no_point_;
       std::unordered_map<ScalarId, std::optional<double>> constants_;
       std::unordered_map<ScalarId, int> uses_, reciprocal_uses_;
@@ -196,11 +200,13 @@ namespace FunKit
       {
         if (const auto it = grid_names_.find(position); it != grid_names_.end()) return it->second;
         const std::string arguments = argument_list(position.second).text;
-        std::string index = function + ".index(" + arguments + ")";
+        const bool looked_up = looked_up_.contains(function);
+        std::string index =
+            looked_up ? "position_of(" + function + ", " + arguments + ")" : function + ".index(" + arguments + ")";
         for (const auto &[named, name] : grid_names_)
           if (const auto axis = moved_axis(named, position)) {
-            index =
-                "index_moved_along<" + std::to_string(*axis) + ">(" + function + ", " + name + ", " + arguments + ")";
+            index = (looked_up ? "position_moved_along<" : "index_moved_along<") + std::to_string(*axis) + ">(" +
+                    function + ", " + name + ", " + arguments + ")";
             break;
           }
         const std::string name = "i_" + std::to_string(grid_names_.size() + 1);
@@ -226,7 +232,7 @@ namespace FunKit
           product = factor;
           return;
         }
-        product = {in_product(product) + " * " + in_product(factor), Precedence::Product,
+        product = {in_product(product) + " * " + as_later_factor(factor), Precedence::Product,
                    product.cost + factor.cost + 1};
       }
 
@@ -253,8 +259,11 @@ namespace FunKit
 
       CppCode code_of(ScalarId scalar)
       {
-        if (const auto value = constant(scalar))
-          return {literal(*value), *value < 0 ? Precedence::Sum : Precedence::Atom};
+        if (const auto value = constant(scalar)) {
+          CppCode code = cpp_constant(*value, type_);
+          if (*value < 0) code.precedence = Precedence::Sum;
+          return code;
+        }
         const ScalarNode node = pool_.node(scalar);
         switch (node.kind) {
         case ScalarKind::Symbol:
@@ -286,12 +295,20 @@ namespace FunKit
         if (head == "vec" || std::ranges::find(scalar_product_heads, head) != scalar_product_heads.end())
           loud_throw("Momenta have no C++ code: " + pool_.to_text(scalar) + ".");
         const auto builtin = cpp_functions.find(head);
-        if (builtin == cpp_functions.end()) check_cpp_name(head);
-        if (const auto position = grid_position(scalar); position && shares_position(*position))
-          return {head + ".at(" + grid_name(*position, head) + ")", Precedence::Atom, call_cost};
+        if (builtin == cpp_functions.end()) {
+          check_cpp_name(head);
+          ++function_values_;
+        }
+        const bool looked_up = looked_up_.contains(head);
+        if (const auto position = grid_position(scalar); position && shares_position(*position)) {
+          const std::string index = grid_name(*position, head);
+          return {looked_up ? "look_up_at(" + head + ", " + index + ")" : head + ".at(" + index + ")", Precedence::Atom,
+                  call_cost};
+        }
         std::vector<ScalarId> args = arguments(scalar);
         if (head == "ArcTan") std::ranges::reverse(args); // atan2(y, x)
         const CppCode list = argument_list(args);
+        if (looked_up) return {"look_up(" + head + ", " + list.text + ")", Precedence::Atom, call_cost + list.cost};
         return {(builtin == cpp_functions.end() ? head : builtin->second) + "(" + list.text + ")", Precedence::Atom,
                 call_cost + list.cost};
       }
@@ -350,7 +367,7 @@ namespace FunKit
               positive != terms.end())
             std::rotate(terms.begin(), positive, positive + 1);
 
-        CppCode code{number_term == 0 ? "" : literal(number_term), Precedence::Sum, -1};
+        CppCode code{number_term == 0 ? "" : cpp_constant(number_term, type_).text, Precedence::Sum, -1};
         if (number_term != 0) ++code.cost;
         for (const auto &[weight, term] : terms) {
           const CppCode &written = write(term);
@@ -359,10 +376,10 @@ namespace FunKit
           else
             code.text += weight < 0 ? " - " : " + ";
           if (std::abs(weight) != 1) {
-            code.text += literal(std::abs(weight)) + " * ";
+            code.text += cpp_constant(std::abs(weight), type_).text + " * " + as_later_factor(written);
             ++code.cost;
-          }
-          code.text += in_product(written);
+          } else
+            code.text += in_product(written);
           code.cost += written.cost + 1;
         }
         return code;
@@ -381,11 +398,12 @@ namespace FunKit
         }
         const double coefficient = product.coefficient;
         if (numerator.text.empty())
-          numerator = {literal(coefficient), coefficient < 0 ? Precedence::Product : Precedence::Atom};
+          numerator = cpp_constant(coefficient, type_);
         else if (coefficient == -1)
           numerator = {"-" + in_product(numerator), Precedence::Product, numerator.cost};
         else if (coefficient != 1)
-          numerator = {literal(coefficient) + " * " + in_product(numerator), Precedence::Product, numerator.cost + 1};
+          numerator = {cpp_constant(coefficient, type_).text + " * " + as_later_factor(numerator), Precedence::Product,
+                       numerator.cost + 1};
         if (denominator.text.empty()) return numerator;
         return {in_product(numerator) + " / " + as_atom(denominator), Precedence::Product,
                 numerator.cost + denominator.cost + division_cost};
@@ -428,8 +446,9 @@ namespace FunKit
   }
 
   CppScalars write_scalars(std::span<const ScalarId> scalars, ScalarPool &pool, NumberType type,
-                           const std::map<std::string, std::string> &shared_grids)
+                           const std::map<std::string, std::string> &shared_grids,
+                           const std::set<std::string> &looked_up)
   {
-    return Writer(pool, type, shared_grids).write(share_arguments(scalars, pool, shared_grids));
+    return Writer(pool, type, shared_grids, looked_up).write(share_arguments(scalars, pool, shared_grids));
   }
 } // namespace FunKit

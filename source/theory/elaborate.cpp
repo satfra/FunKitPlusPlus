@@ -118,6 +118,21 @@ namespace FunKit
     return std::ranges::any_of(node.children, [&](const Ast &child) { return contains_tensor(child); });
   }
 
+  bool Elaborator::is_frequency(const Ast &node) const
+  {
+    if (!theory_.spacetime.heat_bath || node.kind != AstKind::Call || node.children.size() != 3) return false;
+    const Ast &head = node.children[0], &component = node.children[2];
+    return head.kind == AstKind::Symbol && head.text == "vec" && component.kind == AstKind::Integer &&
+           Rational::parse(component.text).is_zero();
+  }
+
+  bool Elaborator::is_scalar(const Ast &node) const
+  {
+    if (!contains_tensor(node) || is_frequency(node)) return true;
+    if (node.kind == AstKind::Call && find_head(node.children.front().text)->kind == HeadKind::Tensor) return false;
+    return std::ranges::all_of(node.children, [&](const Ast &child) { return is_scalar(child); });
+  }
+
   std::vector<Elaborator::Monomial> Elaborator::monomials_of(const Ast &node)
   {
     const std::string in = ", in '" + expression_ + "'.";
@@ -154,6 +169,7 @@ namespace FunKit
       return result;
     }
     case AstKind::Power:
+      if (is_scalar(node)) return {{scalar_of(node), {}}};
       fail("A tensor cannot be raised to a power" + in);
     case AstKind::Call: {
       const Ast &head_ast = node.children.front();
@@ -162,9 +178,9 @@ namespace FunKit
       if (!head) fail("Unknown head '" + head_ast.text + "' in '" + expression_ + "'; declare functions in [symbols].");
       if (head->kind == HeadKind::Tensor) return {{pool_.number(1), {&node}}};
       for (std::size_t i = 1; i < node.children.size(); ++i)
-        if (contains_tensor(node.children[i]))
+        if (!is_scalar(node.children[i]))
           fail("'" + head_ast.text + "' takes scalars, but '" + to_text(node.children[i]) + "' is a tensor" + in);
-      break;
+      return {{scalar_of(node), {}}};
     }
     case AstKind::List:
       fail("A list is not a scalar" + in);
@@ -275,6 +291,7 @@ namespace FunKit
       return scalar_product(pool_, name, a, momentum_of(args[1]), context_.momenta);
     }
     case HeadKind::Tensor:
+      if (is_frequency(call)) return frequency_of(pool_, momentum_of(args[0]), context_.momenta);
       fail("'" + name + "' is a tensor, which a scalar cannot contain," + in + ".");
     case HeadKind::Macro:
       break; // expanded before

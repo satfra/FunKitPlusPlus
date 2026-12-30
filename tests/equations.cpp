@@ -787,6 +787,16 @@ TEST_CASE("The sets of rules of an equation", "[equations][rules]")
   // Without contractions the equation has no rules
   REQUIRE_THROWS_WITH(load(start + equation("F", njl, "", "rules = [\"one\"]", {})),
                       ContainsSubstring("In equation 'F': 'rules' needs contractions"));
+
+  // Rules that name their equations
+  const auto named = [&](const std::string &names) {
+    return theory_toml + output_toml + rule + "set = \"one\"\n" + rule + "equations = " + names + "\n";
+  };
+  REQUIRE_NOTHROW(load(named("[\"F\", \"G\"]") + with("F", "rules = [\"one\"]") + with("G", "")));
+  REQUIRE_THROWS_WITH(load(named("[\"F\", \"H\"]") + with("F", "")),
+                      ContainsSubstring("'equations' of rule 2 names 'H', but there is no such equation (known: F)"));
+  REQUIRE_THROWS_WITH(load(named("[\"H\"]") + with("F", "") + equation("H", njl, "", "", {})),
+                      ContainsSubstring("'equations' of rule 2 names 'H', which has no rules"));
 }
 
 TEST_CASE("The routing anchor of an equation", "[equations][routing]")

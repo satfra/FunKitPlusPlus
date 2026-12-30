@@ -76,6 +76,16 @@ namespace FunKit
     return pool.mul(pool.number(weight), pool.call(head, std::move(arguments)));
   }
 
+  ScalarId frequency_of(ScalarPool &pool, const Momentum &p, const std::vector<std::string> &names)
+  {
+    std::vector<ScalarId> terms;
+    for (std::size_t i = 0; i < p.coefficients.size(); ++i)
+      if (!p.coefficients[i].is_zero())
+        terms.push_back(
+            pool.mul(pool.number(p.coefficients[i]), pool.call("vec", {pool.symbol(names[i]), pool.number(0)})));
+    return pool.add(terms);
+  }
+
   Momentum momentum_from(const ScalarPool &pool, ScalarId id, const std::vector<std::string> &names)
   {
     Momentum result{decltype(Momentum::coefficients)(names.size())};

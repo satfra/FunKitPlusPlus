@@ -47,11 +47,12 @@ namespace FunKit
    * the same fields, in any order but for the fixed legs (see RuleTable::match).
    */
   struct Rule {
-    std::string place;             ///< where the input gives it, for messages, e.g. "rule 3 in rules.toml"
-    std::string set;               ///< only the equations that list this set use the rule; empty: all equations
-    MomentumConditions conditions; ///< the leg momenta the rule is for
-    KeyT object = 0;               ///< the object type
-    std::vector<FieldIdx> fields;  ///< the field at each leg
+    std::string place;                  ///< where the input gives it, for messages, e.g. "rule 3 in rules.toml"
+    std::string set;                    ///< if not empty, only the equations that list this set use the rule
+    std::vector<std::string> equations; ///< if not empty, only these equations use it
+    MomentumConditions conditions;      ///< the leg momenta the rule is for
+    KeyT object = 0;                    ///< the object type
+    std::vector<FieldIdx> fields;       ///< the field at each leg
     PosIdx fixed_legs = 0;        ///< how many legs at the end keep their place: Setup::fixed_legs() of the object type
     const Basis *basis = nullptr; ///< the basis, or null for a rule given by an expression
     std::vector<GroupId> groups;  ///< per formal group of the basis, the theory group it stands for
@@ -62,6 +63,15 @@ namespace FunKit
     std::vector<RuleTerm> terms;
     /// Per leg, per index of the leg's field (in the field's order): the free label of the terms it binds to
     std::vector<std::vector<LabelId>> leg_labels;
+  };
+
+  /// @brief What decides which rules an equation uses.
+  struct RuleSelection {
+    std::span<const std::string> sets = {}; ///< the sets the equation lists
+    std::string equation = {};              ///< its name; empty for an equation that no rule names
+
+    /// @brief Whether the equation uses this rule if there is no other one for the object.
+    bool has(const Rule &rule) const;
   };
 
   /// @brief How an object matches a rule.
@@ -78,18 +88,19 @@ namespace FunKit
   public:
     /**
      * @brief Adds a rule.
-     * @throws std::runtime_error if a rule for the same objects, in the same set and with the same conditions, was
-     * added before.
+     * @throws std::runtime_error if a rule for the same objects, with the same conditions, and in the same set or for
+     * the same equation, was added before.
      */
     void add(Rule rule);
     /**
      * @brief The rules for an object that an equation uses, whatever their conditions.
      * @param object the object type
      * @param fields the field at each leg; the order matters only for the fixed legs
-     * @param sets the sets the equation lists
-     * @return the positions of the rules in these sets, or if there is none, of those in no set
+     * @param selection what decides which rules the equation uses
+     * @return the positions of the rules that name the equation; if there is none, of those in its sets, and if there
+     * is none either, of those for all equations
      */
-    std::vector<PosIdx> find(KeyT object, const std::vector<FieldIdx> &fields, std::span<const std::string> sets) const;
+    std::vector<PosIdx> find(KeyT object, const std::vector<FieldIdx> &fields, const RuleSelection &selection) const;
     /// @brief The fields that an object type has a rule for, in any set and for any momenta: each content once, sorted.
     std::vector<std::vector<FieldIdx>> contents(KeyT object) const;
     /// @brief The sets of the rules for an object, given as for find().
@@ -108,12 +119,12 @@ namespace FunKit
      * @param object the object
      * @param momenta its leg momenta
      * @param space what they are written in
-     * @param sets the sets the equation lists
+     * @param selection what decides which rules the equation uses
      * @return none if no rule applies
      * @throws std::runtime_error if two rules with conditions apply
      */
     std::optional<RuleMatch> match(const Setup &setup, const Object &object, std::span<const Momentum> momenta,
-                                   const MomentumSpace &space, std::span<const std::string> sets) const;
+                                   const MomentumSpace &space, const RuleSelection &selection) const;
     /// @brief The rules in the order added.
     std::span<const Rule> rules() const { return rules_; }
 

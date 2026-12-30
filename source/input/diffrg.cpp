@@ -86,7 +86,7 @@ namespace FunKit::input
           add(argument);
         continue;
       }
-      check_keys(entry, {"names", "type", "shared_grid"}, "an entry with 'names'");
+      check_keys(entry, {"names", "type", "shared_grid", "differentiable"}, "an entry with 'names'");
       if (!entry.contains("names")) throw InputError("an entry needs 'names' or 'list'.");
       const std::vector<std::string> names = strings(entry.at("names"), "'names'");
       if (names.empty()) throw InputError("'names' is empty.");
@@ -97,8 +97,12 @@ namespace FunKit::input
         shared_grid = nonempty_string(entry.at("shared_grid"), "'shared_grid'");
         if (is_number_type(type)) throw InputError("'shared_grid' needs an interpolator, not the type " + type + ".");
       }
+      const bool differentiable =
+          entry.contains("differentiable") && as_bool(entry.at("differentiable"), "'differentiable'");
+      if (differentiable && type != "double")
+        throw InputError("'differentiable' needs the type double, not " + type + ".");
       for (const std::string &name : names)
-        add({name, type, shared_grid});
+        add({name, type, shared_grid, differentiable});
     }
     return result;
   }
@@ -213,7 +217,7 @@ namespace FunKit::input
     if (kernel.arguments.empty() || kernel.arguments[0].name != "k")
       throw InputError("'arguments' must start with k for DiFfRG.");
     for (const KernelArgument &argument : kernel.arguments) {
-      const auto &[name, type, shared_grid] = argument;
+      const auto &[name, type, shared_grid, differentiable] = argument;
       if (std::ranges::find(regulator_functions, name) != regulator_functions.end())
         throw InputError("'" + name + "' comes from the regulator, so it cannot be in 'arguments'.");
       if (type.empty()) throw InputError("the argument '" + name + "' needs a type for DiFfRG.");

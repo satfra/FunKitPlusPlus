@@ -3,6 +3,7 @@
 #include "numtracer_momenta.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <complex>
 #include <functional>
@@ -29,16 +30,11 @@ namespace FunKit
   namespace
   {
     // Without the terms that are round-off, by the same measure as when NumTracer writes the operations of a polynomial
-    Poly without_noise(const Poly &polynomial)
+    Poly without_noise(Poly polynomial)
     {
-      const auto size = [](const Cx &c) { return std::max(std::abs(c.re), std::abs(c.im)); };
-      double largest = 0;
-      for (const auto &[monomial, coefficient] : polynomial.terms)
-        largest = std::max(largest, size(coefficient));
-      Poly result = polynomial;
-      std::erase_if(result.terms,
-                    [&](const auto &term) { return size(term.second) < numtracer::kNoisePruneRelTol * largest; });
-      return result;
+      const double threshold = numtracer::noiseThreshold(polynomial.terms);
+      std::erase_if(polynomial.terms, [&](const auto &term) { return numtracer::maxPart(term.second) < threshold; });
+      return polynomial;
     }
 
     // Numbers and what is made of them, such as Sqrt[3] Pi. Function calls are not included.
@@ -512,7 +508,16 @@ namespace FunKit
       position(name, false);
   }
 
-  std::vector<std::vector<Momenta::Form>> Momenta::forms(std::span<const DressedPoly> traces) const
+  std::size_t number_of_terms(const DressedPoly &trace)
+  {
+    std::size_t result = 0;
+    for (const auto &[dressings, polynomial] : trace.terms)
+      result += polynomial.terms.size();
+    return result;
+  }
+
+  std::vector<std::vector<Momenta::Form>> Momenta::forms(std::span<const DressedPoly> traces,
+                                                         std::size_t most_terms_in_cosines) const
   {
     const ScalarId one = pool_.number(1);
     // This is the slow part, and it does not use the pool
@@ -521,7 +526,7 @@ namespace FunKit
     parallel_for(std::ssize(traces), 1, traces.size() > 1, [&](std::int64_t i) {
       const auto trace = static_cast<std::size_t>(i);
       const Form given{one, traces[trace], symbols_};
-      starts[trace] = with_cosines(given);
+      if (number_of_terms(given.trace) <= most_terms_in_cosines) starts[trace] = with_cosines(given);
       over_denominators[trace] = over_common_denominators(given, engine_->denominators(), units_);
     });
     const auto same_term = [](const auto &a, const auto &b) {
@@ -558,8 +563,13 @@ namespace FunKit
   Momenta::Form Momenta::over_common_denominators(Form form, const std::vector<Poly> &denominators,
                                                   const std::vector<std::vector<int>> &units) const
   {
+    std::vector<Poly *> polynomials;
     for (auto &[dressings, polynomial] : form.trace.terms)
+      polynomials.push_back(&polynomial);
+    parallel_for(std::ssize(polynomials), 1, polynomials.size() > 1, [&](std::int64_t i) {
+      Poly &polynomial = *polynomials[static_cast<std::size_t>(i)];
       polynomial = with_common_denominators(std::move(polynomial), denominators, units);
+    });
     return form;
   }
 
@@ -594,13 +604,21 @@ namespace FunKit
         possible = possible && other.has_value();
         if (possible) new_denominators.push_back(*other);
       }
-      for (const auto &[dressings, polynomial] : form.trace.terms) {
-        if (!possible) break;
-        const std::optional<Poly> other = with_cosine(polynomial, product, denominators, new_units);
-        possible = other.has_value();
-        if (possible) result.add(dressings, *other);
-      }
       if (!possible) continue;
+      std::vector<std::pair<const numtracer::DressingMono *, const Poly *>> terms;
+      for (const auto &[dressings, polynomial] : form.trace.terms)
+        terms.push_back({&dressings, &polynomial});
+      std::vector<std::optional<Poly>> others(terms.size());
+      std::atomic<bool> all_possible = true;
+      parallel_for(std::ssize(terms), 1, terms.size() > 1, [&](std::int64_t i) {
+        const auto term = static_cast<std::size_t>(i);
+        if (!all_possible) return;
+        others[term] = with_cosine(*terms[term].second, product, denominators, new_units);
+        if (!others[term]) all_possible = false;
+      });
+      if (!all_possible) continue;
+      for (std::size_t term = 0; term < terms.size(); ++term)
+        result.add(*terms[term].first, *others[term]);
       form.trace = std::move(result);
       form.symbols[product.eliminated] = product.cosine;
       denominators = std::move(new_denominators);

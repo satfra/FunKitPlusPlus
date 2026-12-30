@@ -137,6 +137,9 @@ TEST_CASE("An argument list is inserted into another and used by a kernel", "[di
   // Written out in the kernel, also mixed with names that have no type
   CHECK(read(types + lists + equation("arguments = [\"T\", { names = [\"ZA\"], type = \"dressing\" }]")).arguments ==
         Arguments{{"T", "", ""}, {"ZA", dressing, ""}});
+  CHECK(read(types + lists +
+             equation("arguments = [{ names = [\"T\"], type = \"double\", differentiable = true }, \"k\"]"))
+            .arguments == Arguments{{"T", "double", "", true}, {"k", "", ""}});
   CHECK(read(types + lists + equation("arguments = [{ list = \"scalars\" }, \"ZA\"]")).arguments ==
         Arguments{{"k", "double", ""}, {"T", "double", ""}, {"ZA", "", ""}});
 
@@ -365,6 +368,11 @@ TEST_CASE("Mistakes in DiFfRG settings", "[diffrg][input]")
   arguments_fail("arguments = [{ list = \"scalars\" }, { names = [\"RB\"], type = \"dressing\" }]",
                  "'RB' comes from the regulator, so it cannot be in 'arguments'.");
 
+  arguments_fail("arguments = [{ names = [\"k\"], type = \"float\", differentiable = true }]",
+                 "'differentiable' needs the type double, not float.");
+  arguments_fail("arguments = [{ names = [\"k\"], type = \"double\", differentiable = 1 }]",
+                 "'differentiable' must be a boolean, got 1.");
+
   fails(head + named_settings +
             "[frame.tree]\nparameters = [\"T\"]\nmomenta = { p = [\"T\", \"0\", \"0\", \"0\"], l1 = "
             "[\"T\", \"0\", \"0\", \"0\"] }\n" +
@@ -387,6 +395,102 @@ TEST_CASE("A Gram matrix has no loop integral", "[diffrg][input]")
   fails(head + gram, "In equation 'ZA', kernel 'K': the contraction 'trace' has a Gram matrix, which DiFfRG would "
                      "integrate too; compute it in a kernel without 'diffrg'.");
   CHECK_NOTHROW(load(head + replaced(gram, "gram = true", "")));
+}
+
+TEST_CASE("The outputs of a kernel as formulas", "[diffrg][input]")
+{
+  const std::string head = types + lists + flows + named_settings;
+  const auto with_outputs = [&](const std::string &outputs, const std::string &lines) {
+    return head + replaced(equation(lines), "contracts = [\"trace\"]", "outputs = { " + outputs + " }");
+  };
+  const auto text = [](const FunKit::Input &input, FunKit::ScalarId scalar) {
+    return input.setup.theory->pool.to_text(scalar);
+  };
+
+  // They keep their order. Terms without a contraction are outside of the integral
+  const FunKit::Input input = load(with_outputs(
+      R"(etaA = "2 trace/ZA[k]", dtZ = "-(trace - 3 Zc[P])/ZA[pabs[p]] + T Zc[P] + trace", zero = "trace + k - k")",
+      with_settings));
+  const FunKit::KernelSpec &spec = input.kernels.at(0);
+  CHECK(spec.contracts == std::vector<FunKit::ContractRef>{{0, 0}});
+  REQUIRE(spec.outputs.size() == 3);
+  CHECK(spec.outputs[0].name == "etaA");
+  REQUIRE(spec.outputs[0].integrand.size() == 1);
+  CHECK(text(input, spec.outputs[0].integrand[0].factor) == "2/ZA[k]");
+  CHECK(spec.outputs[0].integrand[0].contraction == FunKit::ContractRef{0, 0});
+  CHECK_FALSE(spec.outputs[0].constant);
+  CHECK(spec.outputs[1].name == "dtZ");
+  REQUIRE(spec.outputs[1].integrand.size() == 2);
+  CHECK(text(input, spec.outputs[1].integrand[0].factor) == "-1/ZA[sp[p, p]^(1/2)]");
+  CHECK(text(input, spec.outputs[1].integrand[1].factor) == "1");
+  REQUIRE(spec.outputs[1].constant);
+  CHECK_THAT(text(input, *spec.outputs[1].constant),
+             ContainsSubstring("3 Zc[P]/ZA[sp[p, p]^(1/2)]") && ContainsSubstring("T Zc[P]"));
+  CHECK(spec.outputs[2].name == "zero");
+  CHECK_FALSE(spec.outputs[2].constant);
+
+  // For contractions of several equations, and elements of a basis by number or name
+  const std::string joint =
+      replaced(replaced(equation(with_settings),
+                        "name = \"trace\"\nexpr = \"delta[mu, nu] "
+                        "delta[a, b]\"",
+                        "name = \"proj\"\nprojector = \"AA\"\non = [101, 102]\nelements = \"all\""),
+               "[[equation.kernel]]", "[[kernel]]");
+  const auto basis = [&](const std::string &formula) {
+    return head + replaced(joint, "contracts = [\"trace\"]", "outputs = { Z = \"" + formula + "\" }");
+  };
+  const FunKit::KernelSpec shared = kernel(basis("ZA.proj[2] - 2 ZA.proj[1]"));
+  CHECK(shared.contracts == std::vector<FunKit::ContractRef>{{0, 0}});
+  REQUIRE(shared.outputs.at(0).integrand.size() == 2);
+  CHECK(shared.outputs[0].integrand[0].element == 1);
+  CHECK(shared.outputs[0].integrand[1].element == 0);
+  CHECK(shared.needs({0, 0}, 1));
+  CHECK_FALSE(shared.needs({0, 1}, 0));
+
+  // The real part of a formula, also of the terms that are not integrated
+  const FunKit::Input real =
+      load(with_outputs(R"(x = "3 trace + 2 Re[I k trace + (1 + I T) Zc[P]] - Re[Re[trace]]")", with_settings));
+  const FunKit::OutputFormula &output = real.kernels.at(0).outputs.at(0);
+  REQUIRE(output.integrand.size() == 3);
+  CHECK(text(real, output.integrand[0].factor) == "3");
+  CHECK_FALSE(output.integrand[0].real_part);
+  CHECK(text(real, output.integrand[1].factor) == "2 I k");
+  CHECK(output.integrand[1].real_part);
+  CHECK(text(real, output.integrand[2].factor) == "-1");
+  CHECK(output.integrand[2].real_part);
+  REQUIRE(output.constant);
+  CHECK(text(real, *output.constant) == "2 Zc[P]");
+
+  const auto formula_fails = [&](const std::string &formula, const std::string &message) {
+    fails(with_outputs("x = \"" + formula + "\"", with_settings), message);
+  };
+  const std::string where = "In equation 'ZA', kernel 'K': 'x' in 'outputs': ";
+  formula_fails("trace^2", where + "'trace^2' is not linear in the contractions");
+  formula_fails("trace trace", "is not linear in the contractions");
+  formula_fails("k/trace", "is not linear in the contractions");
+  formula_fails("Sqrt[trace]", "is not linear in the contractions");
+  formula_fails("trace + Zc[pabs[l1]]", "'l1' is not a linear combination of the momenta p");
+  formula_fails("trace + L", "Unknown symbol 'L'");
+  formula_fails("trace + trase", "Unknown symbol 'trase'");
+  formula_fails("trace[1]", "'trace[1]' has an element, but the contraction has no basis");
+  formula_fails("I k Re[trace]", "'I k Re[trace]' has a real part times a complex factor");
+  formula_fails("Re[trace, k]", "'Re[trace, k]' must have one argument");
+  formula_fails("k", "In equation 'ZA', kernel 'K': 'outputs' has no contraction.");
+  formula_fails("trace +", "unexpected end of input");
+  fails(basis("ZA.proj"), "In kernel 'K': 'Z' in 'outputs': 'ZA.proj' must give one element, as in ZA.proj[");
+  fails(basis("ZA.proj[7]"), "'7'");
+  fails(basis("ZA.projj[1]"), "'Z' in 'outputs': in the equation 'ZA' there is no contraction 'projj'");
+  fails(basis("ZC.proj[1]"), "'outputs' names 'ZC.proj', but there is no equation 'ZC'");
+  fails(with_outputs("x = \"trace\"", with_settings + "contracts = [\"trace\"]\n"),
+        "give either 'contracts' or 'outputs', not both.");
+  fails(with_outputs("x = \"trace + k\"", ""),
+        "'x' in 'outputs' has a term without a contraction, which is outside of the integral. Only a kernel with "
+        "'diffrg' can have one.");
+  fails(replaced(with_outputs("x = \"trace\"", with_settings), "x = \"trace\"", "x = 3"),
+        "'x' in 'outputs' must be a string");
+  const std::string trace_is_a_name =
+      replaced(with_outputs("x = \"ZA[1]\"", with_settings), "name = \"trace\"", "name = \"ZA\"");
+  fails(trace_is_a_name, "'ZA' is a contraction, but also a name of the theory or a variable of the frame");
 }
 
 TEST_CASE("Mistakes in [flows]", "[diffrg][input]")

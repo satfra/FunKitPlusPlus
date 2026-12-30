@@ -72,7 +72,7 @@ namespace FunKit
    * G^{bc} Γ_{ca} = γ^b_a contracts G's leg 2 with Γ's leg 1, so G with its legs reversed is matched to the rule,
    * and γ^b_a = (-1)^b δ^b_a makes G = -P if its field b at basis leg 1 is Grassmann. Every match contributes its
    * sign to the coefficient (RuleTable::match).
-   * @param setup the setup, whose theory holds the rules; those in no set are used
+   * @param setup the setup, whose theory holds the rules; those for all equations are used
    * @param routed the routed term
    * @param pool where the instantiated dressings and tensors are stored: a copy of the theory's pool
    * @throws std::runtime_error if no rule applies to an object, or two do (RuleTable::match), or the legs of a
@@ -85,10 +85,10 @@ namespace FunKit
    *
    * As insert(const Setup &, const RoutedTerm &, ScalarPool &), but each open superindex stands for the index labels
    * given for it, e.g. the names of an equation's legs. They must not contain '$', which the fresh labels of lines and
-   * dummies carry. `rule_sets` are the sets of rules to use besides the rules in none.
+   * dummies carry. `selection` decides which rules are used.
    * @throws std::runtime_error for the errors of insert(const Setup &, const RoutedTerm &, ScalarPool &), and if an
    * open superindex has no given index labels, or not one per index of its field with that index's type.
    */
   InsertedDiagram insert(const Setup &setup, const RoutedTerm &routed, ScalarPool &pool,
-                         const ExternalLabels &externals, std::span<const std::string> rule_sets = {});
+                         const ExternalLabels &externals, const RuleSelection &selection = {});
 } // namespace FunKit

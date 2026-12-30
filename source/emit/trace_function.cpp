@@ -140,10 +140,10 @@ namespace FunKit
     }
 
     // Writes the definitions that some results need to `body`, and the inputs they use, x_1, x_2, ..., to `arguments`.
-    // Returns the code of all results that are used.
+    // Returns the code of all results that are used. The definitions have the type `name_type`.
     std::vector<CppCode> write_definitions(const Operations &operations, std::span<const PosIdx> wanted,
-                                           NumberType type, std::vector<std::string> &body,
-                                           std::vector<ScalarId> &arguments)
+                                           NumberType type, const std::string &name_type,
+                                           std::vector<std::string> &body, std::vector<ScalarId> &arguments)
     {
       using Kind = Operations::Kind;
       const std::vector<Operations::Node> &nodes = operations.nodes();
@@ -165,7 +165,7 @@ namespace FunKit
         const CppCode &a = code[node.a], &b = code[node.b];
         switch (node.kind) {
         case Kind::Number:
-          code[i] = {cpp_number(node.number, type), node.number < 0 ? Precedence::Product : Precedence::Atom};
+          code[i] = cpp_constant(node.number, type);
           break;
         case Kind::Input:
           arguments.push_back(node.input);
@@ -182,7 +182,7 @@ namespace FunKit
           // Numbers go first
           const bool swap = nodes[node.b].kind == Kind::Number;
           const CppCode &first = swap ? b : a, &second = swap ? a : b;
-          code[i] = {in_product(first) + " * " + in_product(second), Precedence::Product, a.cost + b.cost + 1};
+          code[i] = {in_product(first) + " * " + as_later_factor(second), Precedence::Product, a.cost + b.cost + 1};
           break;
         }
         case Kind::Negate:
@@ -191,7 +191,9 @@ namespace FunKit
         }
         if ((uses[i] > 1 && code[i].cost > 0) || code[i].cost > longest_expression) {
           const std::string name = "v_" + std::to_string(++names);
-          body.push_back("const " + cpp_name(type) + " " + name + " = " + code[i].text + ";");
+          // Not const: in a template, the front end of CUDA would look for constants through all earlier results, which
+          // takes many minutes for products of matrices
+          body.push_back(name_type + " " + name + " = " + code[i].text + ";");
           code[i] = {name};
         }
       }
@@ -205,10 +207,69 @@ namespace FunKit
                return depends_on(argument, symbol, pool);
              });
     }
+
+    // A term of a sum: an expression times factors to some powers. The text of a factor starts with its operation, e.g.
+    // " * x_1", and it has some operations itself.
+    struct Term {
+      CppCode code;
+      std::map<std::string, int> factors = {};
+    };
+    int operations_of(const std::string &factor)
+    {
+      return static_cast<int>(std::ranges::count_if(factor, [](char c) { return c == '*' || c == '/'; }));
+    }
+
+    // The sum of some terms. Factors that several of them have are written once, e.g. (a * x_1 + b) * x_2 + c, where
+    // the most frequent factor comes first. The sum in parentheses is computed before it is multiplied.
+    CppCode sum_of(const std::vector<Term> &terms)
+    {
+      std::map<std::string, std::size_t> frequencies;
+      for (const Term &term : terms)
+        for (const auto &[factor, power] : term.factors)
+          ++frequencies[factor];
+      const auto most_frequent =
+          std::ranges::max_element(frequencies, {}, [](const auto &entry) { return entry.second; });
+      if (terms.size() > 1 && most_frequent != frequencies.end() && most_frequent->second > 1) {
+        const std::string &factor = most_frequent->first;
+        std::vector<Term> with, without;
+        for (const Term &term : terms) {
+          if (!term.factors.contains(factor)) {
+            without.push_back(term);
+            continue;
+          }
+          std::map<std::string, int> &others = with.emplace_back(term).factors;
+          if (--others.at(factor) == 0) others.erase(factor);
+        }
+        const CppCode sum = sum_of(with);
+        const CppCode product{in_product(sum) + factor, Precedence::Product, sum.cost + operations_of(factor)};
+        if (without.empty()) return product;
+        const CppCode rest = sum_of(without);
+        return {product.text + " + " + rest.text, Precedence::Sum, product.cost + rest.cost + 1};
+      }
+      CppCode sum;
+      for (const Term &term : terms) {
+        CppCode product = term.code;
+        for (const auto &[factor, power] : term.factors)
+          for (int i = 0; i < power; ++i)
+            product = {in_product(product) + factor, Precedence::Product, product.cost + operations_of(factor)};
+        sum = sum.text.empty() ? product
+                               : CppCode{sum.text + " + " + product.text, Precedence::Sum, sum.cost + product.cost + 1};
+      }
+      return sum;
+    }
+
+    // The number of additions and multiplications
+    std::size_t count(const Operations &operations)
+    {
+      using Kind = Operations::Kind;
+      return static_cast<std::size_t>(std::ranges::count_if(operations.nodes(), [](const Operations::Node &node) {
+        return node.kind == Kind::Add || node.kind == Kind::Subtract || node.kind == Kind::Multiply;
+      }));
+    }
   } // namespace
 
   TraceFunction write_trace(const TraceResult &trace, std::span<const ScalarId> inputs, bool real, bool imaginary,
-                            const ScalarPool &pool, NumberType type)
+                            const ScalarPool &pool, NumberType type, bool with_derivatives)
   {
     using Kind = Operations::Kind;
     Operations operations;
@@ -228,13 +289,12 @@ namespace FunKit
     function.imaginary = part(imaginary, trace.imaginary);
     if (returned.empty()) return function;
 
-    const std::vector<CppCode> code = write_definitions(operations, returned, type, function.body, function.arguments);
+    const std::vector<CppCode> code = write_definitions(
+        operations, returned, type, with_derivatives ? "auto" : cpp_name(type), function.body, function.arguments);
     function.body.push_back(returned.size() == 1
                                 ? "return " + code[returned[0]].text + ";"
                                 : "return {" + code[returned[0]].text + ", " + code[returned[1]].text + "};");
-    function.operations = static_cast<std::size_t>(std::ranges::count_if(nodes, [](const Operations::Node &node) {
-      return node.kind == Kind::Add || node.kind == Kind::Subtract || node.kind == Kind::Multiply;
-    }));
+    function.operations = count(operations);
     return function;
   }
 
@@ -256,7 +316,8 @@ namespace FunKit
         coefficients.push_back(coefficient ? results.at(*coefficient) : operations.number(0));
     }
     result.entries = coefficients.size();
-    const std::vector<CppCode> code = write_definitions(operations, coefficients, NumberType::Double,
+    result.coefficient_operations = count(operations);
+    const std::vector<CppCode> code = write_definitions(operations, coefficients, NumberType::Double, "double",
                                                         result.coefficients, result.coefficient_arguments);
     for (std::size_t i = 0; i < coefficients.size(); ++i)
       result.coefficients.push_back("out[" + std::to_string(i) + " * stride] = " + alone(code[coefficients[i]]) + ";");
@@ -271,24 +332,29 @@ namespace FunKit
     };
     const auto sum = [&](bool loop_is_smaller) {
       const std::string larger = loop_is_smaller ? "s" : "l", smaller = loop_is_smaller ? "l" : "s";
-      std::string text;
+      // Per product of lengths, the terms with it, which are then coefficients times dressings. The lengths come last,
+      // as their high powers alone would be too small or too large for a float.
+      std::map<std::map<std::string, int>, std::vector<Term>> terms;
       std::size_t offset = 0;
       for (const TraceFromTable::Part *part : parts) {
         const std::size_t count = part->coefficients.size();
         const std::string size = std::to_string(count),
                           first = std::to_string(offset + (loop_is_smaller ? 0 : count - 1));
-        text += text.empty() ? "" : " + ";
+        Term term;
         if (count == 1)
-          text += "a[" + first + " * stride]";
+          term.code.text = "a[" + first + " * stride]";
         else
-          text += "polynomial<" + size + ">(a + " + first + " * stride, " + (loop_is_smaller ? "" : "-") + "stride, r)";
+          term.code = {"polynomial<" + size + ">(a + " + first + " * stride, " + (loop_is_smaller ? "" : "-") +
+                           "stride, r)",
+                       Precedence::Atom, 2 * static_cast<int>(count - 1)};
         offset += count;
 
         for (const PosIdx factor : part->factors)
-          text += " * " + argument(factor);
+          ++term.factors[" * " + argument(factor)];
         const int highest = part->lowest + static_cast<int>(count) - 1;
         int ratios = loop_is_smaller ? part->lowest : part->degree - highest; // p
         int dimension = part->degree;                                         // d
+        std::map<std::string, int> products_of_lengths;
         for (const auto &[input, power] : part->inverses) {
           // u u/q^2 is large if q has only the smaller length. Then it takes two powers of r, as r r u u = v v.
           const ScalarId other = loop_is_smaller ? *lengths.external : lengths.loop;
@@ -297,17 +363,19 @@ namespace FunKit
             const bool take = only_smaller && ratios >= 2;
             if (take) ratios -= 2;
             const std::string &length = take ? smaller : larger;
-            text += " * (" + length + " * " + length + " * " + argument(input) + ")";
+            ++products_of_lengths[" * (" + length + " * " + length + " * " + argument(input) + ")"];
           }
         }
-        for (; ratios > 0; --ratios)
-          text += " * r";
-        for (; dimension > 0; --dimension)
-          text += " * " + larger;
-        for (; dimension < 0; ++dimension)
-          text += " / " + larger;
+        if (ratios > 0) products_of_lengths[" * r"] = ratios;
+        if (dimension != 0) products_of_lengths[(dimension > 0 ? " * " : " / ") + larger] = std::abs(dimension);
+        terms[products_of_lengths].push_back(std::move(term));
       }
-      return text.empty() ? cpp_number(0, type) : text;
+      std::vector<Term> sums;
+      for (const auto &[products_of_lengths, with_them] : terms)
+        sums.emplace_back(sum_of(with_them), products_of_lengths);
+      const CppCode total = sum_of(sums);
+      result.trace_operations += static_cast<std::size_t>(total.cost);
+      return total.text.empty() ? cpp_number(0, type) : total.text;
     };
     if (!lengths.external) {
       result.trace.push_back("return " + sum(false) + ";");

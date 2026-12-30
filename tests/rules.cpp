@@ -571,7 +571,7 @@ TEST_CASE("Sets of rules", "[rules]")
                                    at_tadpole + four_gluons + "set = \"other\"\n");
   const FunKit::RuleTable &rules = setup.theory->rules;
   const auto four = [&](const std::vector<std::pair<int, int>> &legs, const std::vector<std::string> &names) {
-    return rules.match(setup, object(setup, "GammaN", {"A", "A", "A", "A"}), momenta(legs), space, names);
+    return rules.match(setup, object(setup, "GammaN", {"A", "A", "A", "A"}), momenta(legs), space, {names});
   };
   const std::vector<std::pair<int, int>> tadpole{{1, 0}, {0, 1}, {-1, 0}, {0, -1}},
       other{{1, 0}, {1, 0}, {-1, 1}, {-1, -1}};
@@ -586,8 +586,41 @@ TEST_CASE("Sets of rules", "[rules]")
   REQUIRE(four(other, {"tadpole", "other"})->rule->set == "other");
   // Objects without a rule in that set have the one in no set
   const auto quarks = rules.match(setup, object(setup, "GammaN", {"A", "qb", "q"}), momenta({{1, 0}, {0, 1}, {-1, -1}}),
-                                  space, std::vector<std::string>{"tadpole"});
+                                  space, {std::vector<std::string>{"tadpole"}});
   REQUIRE(quarks->rule->set.empty());
+}
+
+TEST_CASE("Rules for some equations", "[rules]")
+{
+  const std::string tadpole = four_gluons + at_tadpole;
+  const FunKit::Setup setup = load(theory_toml + four_gluons + four_gluons + "set = \"a\"\n" + four_gluons +
+                                   "set = \"b\"\n" + tadpole + "set = \"c\"\n" + tadpole + "set = \"tadpole\"\n");
+  FunKit::RuleTable rules;
+  for (FunKit::Rule rule : setup.theory->rules.rules()) {
+    if (rule.set == "a") rule.equations = {"ZA", "ZA3"};
+    if (rule.set == "b" || rule.set == "c") rule.equations = {"ZA4"};
+    if (!rule.equations.empty()) rule.set.clear();
+    rules.add(std::move(rule));
+  }
+  // The position of the rule that is used
+  const auto used = [&](const std::string &equation, const std::vector<std::string> &sets = {}, bool at_loop = true) {
+    const std::vector<std::pair<int, int>> legs =
+        at_loop ? std::vector<std::pair<int, int>>{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}
+                : std::vector<std::pair<int, int>>{{1, 0}, {1, 0}, {-1, 1}, {-1, -1}};
+    const auto match =
+        rules.match(setup, object(setup, "GammaN", {"A", "A", "A", "A"}), momenta(legs), space, {sets, equation});
+    REQUIRE(match);
+    return match->rule - rules.rules().data();
+  };
+  CHECK(used("ZA") == 1);
+  CHECK(used("ZA3") == 1);
+  CHECK(used("Zc") == 0);
+  CHECK(used("") == 0);
+  // Together with 'when' and with a set
+  CHECK(used("ZA4") == 3);
+  CHECK(used("ZA4", {}, false) == 2);
+  CHECK(used("Zc", {"tadpole"}) == 4);
+  CHECK(used("ZA", {"tadpole"}) == 1);
 }
 
 TEST_CASE("Errors in the sets and momenta of rules", "[rules]")
@@ -600,6 +633,11 @@ TEST_CASE("Errors in the sets and momenta of rules", "[rules]")
   fails(four_gluons + "set = \"t\"\n" + four_gluons + "set = \"t\"\n",
         "rule 1 is already for this object and these fields");
   fails(four_gluons + at_tadpole + four_gluons + at_tadpole, "rule 1 is already for this object and these fields");
+  fails(four_gluons + "equations = [\"a\", \"b\"]\n" + four_gluons + "equations = [\"b\"]\n",
+        "rule 1 is already for this object and these fields in the equation 'b'.");
+  fails(four_gluons + "equations = [\"a\", \"a\"]\n", "'equations' names 'a' twice");
+  fails(four_gluons + "equations = []\n", "'equations' is empty");
+  fails(four_gluons + "equations = [\"a\"]\nset = \"b\"\n", "give either 'set' or 'equations', not both");
   fails(four_gluons + "when = { momentum = { p3 = \"-q1\" } }\n",
         "'momentum' in 'when' names 'p3', which is not one of the leg momenta q1, q2, q3, q4");
   fails(four_gluons + "when = { momentum = { q3 = \"-p1\" } }\n", "'p1'");

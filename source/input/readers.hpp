@@ -112,6 +112,18 @@ namespace FunKit::input
   const Frame &named_frame(const std::string &name, Theory &theory);
 
   /**
+   * @brief Adds variables of a frame to the symbols that expressions may use. A variable may be a parameter from
+   * [symbols] too, such as the temperature: it is the same symbol then.
+   * @param names the variables
+   * @param extended a copy of the theory, which gets them
+   * @param pool the pool of the theory, which gets their symbols
+   * @param where the start of error messages
+   * @throws InputError if a name is wrong or taken
+   */
+  void declare_variables(const std::vector<std::string> &names, Theory &extended, ScalarPool &pool,
+                         const std::string &where);
+
+  /**
    * @brief A frame with some of its variables replaced.
    * @param frame the frame
    * @param values for each of these variables an expression in the others, in parameters and functions

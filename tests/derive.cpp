@@ -311,6 +311,14 @@ TEST_CASE("The rules of an equation", "[equations][rules][run]")
   REQUIRE(four_gluon_vertices(input, input.equations.at(1)) ==
           std::vector<std::string>{"ZA4tadpole[sp[p, p]^(1/2), sp[l1, l1]^(1/2)]"});
 
+  // The same with a rule that names its equation
+  const FunKit::Input named = load(theory + four_gluons("ZA4[pabs[p1 + p2]]") +
+                                   replaced(tadpole, "set = \"tadpole\"", "equations = [\"ZAtadpole\"]") +
+                                   gluon_equation + replaced(with_tadpole, "rules = [\"tadpole\"]", ""));
+  for (const FunKit::PosIdx equation : {0, 1})
+    REQUIRE(four_gluon_vertices(named, named.equations.at(equation)) ==
+            four_gluon_vertices(input, input.equations.at(equation)));
+
   // Two legs of the equation with opposite momenta fulfil the condition as well: of the diagrams with two four-gluon
   // vertices, it holds in the one with these two on one vertex
   const FunKit::Input four_point =

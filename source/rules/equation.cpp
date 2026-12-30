@@ -64,6 +64,15 @@ namespace FunKit
     return result;
   }
 
+  bool KernelSpec::needs(const ContractRef &contraction, PosIdx element) const
+  {
+    return outputs.empty() || std::ranges::any_of(outputs, [&](const OutputFormula &output) {
+             return std::ranges::any_of(output.integrand, [&](const OutputFormula::Term &term) {
+               return term.contraction == contraction && term.element == element;
+             });
+           });
+  }
+
   std::string expr_text(const ContractSpec &contract,
                         const std::function<std::string(const ContractElement &)> &element, const ScalarPool &pool,
                         const Theory &theory)

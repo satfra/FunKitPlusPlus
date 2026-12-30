@@ -38,9 +38,10 @@ namespace FunKit
    * @param imaginary the same for the imaginary part
    * @param pool the pool of the inputs
    * @param type what the function computes with
+   * @param with_derivatives whether an input can be a number with derivatives. Then the body does not name the types.
    */
   TraceFunction write_trace(const TraceResult &trace, std::span<const ScalarId> inputs, bool real, bool imaginary,
-                            const ScalarPool &pool, NumberType type);
+                            const ScalarPool &pool, NumberType type, bool with_derivatives = false);
 
   /// @brief How a trace gets its value from a table, as C++ code, see TraceFromTable.
   struct TableFunctions {
@@ -51,7 +52,9 @@ namespace FunKit
     /// The body of a function that returns the trace, from the coefficients a[i * stride] and the lengths l and s.
     /// It calls polynomial<n>(a, stride, r), which is a[0] + a[stride] r + ... + a[(n - 1) stride] r^(n - 1).
     std::vector<std::string> trace;
-    std::vector<ScalarId> trace_arguments; ///< its arguments x_1, x_2, ..., each once
+    std::vector<ScalarId> trace_arguments;  ///< its arguments x_1, x_2, ..., each once
+    std::size_t coefficient_operations = 0; ///< additions and multiplications in `coefficients`
+    std::size_t trace_operations = 0;       ///< about how many there are in `trace`, with those of polynomial()
   };
 
   /**

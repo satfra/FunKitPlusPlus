@@ -87,15 +87,8 @@ namespace FunKit
         if (kind == ScalarKind::Call && std::ranges::find(scalar_product_heads, head) != scalar_product_heads.end())
           return scalar_product(pool_, head, momentum(momentum_from(pool_, args[0], names_)),
                                 momentum(momentum_from(pool_, args[1], names_)), new_names_);
-        // The frequency vec[p, 0] is linear in p
-        if (kind == ScalarKind::Call && head == "vec") {
-          const Momentum p = momentum(momentum_from(pool_, args[0], names_));
-          std::vector<ScalarId> terms;
-          for (std::size_t j = 0; j < p.coefficients.size(); ++j)
-            terms.push_back(
-                pool_.mul(pool_.number(p.coefficients[j]), pool_.call("vec", {pool_.symbol(new_names_[j]), args[1]})));
-          return pool_.add(terms);
-        }
+        if (kind == ScalarKind::Call && head == "vec")
+          return frequency_of(pool_, momentum(momentum_from(pool_, args[0], names_)), new_names_);
 
         std::vector<ScalarId> new_args;
         for (const ScalarId arg : args)

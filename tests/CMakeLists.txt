@@ -45,6 +45,7 @@ foreach(
   named_scalars
   simplify_terms
   traced_kernel
+  cancel_powers
   frames
   diffrg_input
   form_runner
@@ -62,6 +63,8 @@ foreach(
   kernel_arguments
   cpp_scalars
   separate_parts
+  frequency_dependence
+  trace_function
   cpp_kernel
   diffrg_kernel
   diffrg_flows
@@ -103,6 +106,7 @@ target_compile_definitions(projection PRIVATE FUNKIT_DATA_DIR="${FUNKIT_DATA_DIR
 # These compile the code they generate
 target_compile_definitions(cpp_scalars PRIVATE CXX_COMPILER="${CMAKE_CXX_COMPILER}")
 target_compile_definitions(cpp_kernel PRIVATE CXX_COMPILER="${CMAKE_CXX_COMPILER}")
+target_compile_definitions(trace_function PRIVATE CXX_COMPILER="${CMAKE_CXX_COMPILER}")
 target_compile_definitions(diffrg_kernel PRIVATE CXX_COMPILER="${CMAKE_CXX_COMPILER}")
 target_compile_definitions(diffrg_flows PRIVATE CXX_COMPILER="${CMAKE_CXX_COMPILER}")
 

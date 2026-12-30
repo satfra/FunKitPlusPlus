@@ -12,17 +12,14 @@ namespace FunKit
   class Lines
   {
   public:
-    /// @brief Adds a line. A long one is broken at spaces, which is allowed anywhere in the code of a kernel; after a
-    /// comma if there is one after the first quarter.
+    /// @brief Adds a line. A long one is broken at spaces, which is allowed anywhere outside of quotes in the code of a
+    /// kernel; after a comma if there is one after the first quarter.
     void add(std::size_t indent, std::string_view line)
     {
       std::string start(indent, ' ');
       const std::string next = line.starts_with("//") ? start + "//     " : start + "    ";
       while (start.size() + line.size() > line_length) {
-        const std::size_t longest = line_length - start.size();
-        std::size_t space = line.rfind(' ', longest);
-        if (const std::size_t comma = last_comma(line.substr(0, longest + 1)); comma > longest / 4) space = comma + 1;
-        if (space == std::string_view::npos) space = line.find(' ');
+        const std::size_t space = space_to_break_at(line, line_length - start.size());
         if (space == std::string_view::npos) break;
         text_ += start + std::string(line.substr(0, space)) + '\n';
         line.remove_prefix(space + 1);
@@ -41,17 +38,23 @@ namespace FunKit
     static constexpr std::size_t line_length = 120;
     std::string text_;
 
-    // The last comma before a space that is not between template arguments, or 0
-    static std::size_t last_comma(std::string_view line)
+    // The space after which the next line begins, or npos. The part before it has at most the `longest` length if that
+    // is possible. Commas between template arguments do not count.
+    static std::size_t space_to_break_at(std::string_view line, std::size_t longest)
     {
-      std::size_t comma = 0;
+      std::size_t space = std::string_view::npos, after_comma = 0;
       int depth = 0;
-      for (std::size_t i = 0; i + 1 < line.size(); ++i) {
+      bool quoted = false;
+      for (std::size_t i = 0; i < line.size() && (i <= longest || space == std::string_view::npos); ++i) {
+        if (line[i] == '"') quoted = !quoted;
+        if (quoted) continue;
         if (line[i] == '<') ++depth;
         if (line[i] == '>') --depth;
-        if (depth == 0 && line[i] == ',' && line[i + 1] == ' ') comma = i;
+        if (line[i] != ' ') continue;
+        space = i;
+        if (depth == 0 && i > 0 && line[i - 1] == ',') after_comma = i;
       }
-      return comma;
+      return after_comma > longest / 4 + 1 ? after_comma : space;
     }
   };
 } // namespace FunKit

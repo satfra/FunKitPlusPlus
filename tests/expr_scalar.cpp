@@ -146,6 +146,32 @@ TEST_CASE("Scalar pool interns equal expressions", "[expr][scalar]")
   REQUIRE(pool.size() == size);
 }
 
+TEST_CASE("The arguments of a symmetric head may come in any order", "[expr][scalar]")
+{
+  ScalarPool pool;
+  pool.declare_symmetric("S");
+  const auto scalar = [&](const std::string &text) { return from_ast(pool, FunKit::parse_expr(text)); };
+
+  CHECK(scalar("S[a, b, a + b]") == scalar("S[a + b, a, b]"));
+  CHECK(scalar("S[a, a, b]") == scalar("S[a, b, a]"));
+  CHECK(scalar("S[a, a, b]") != scalar("S[a, b, b]"));
+  CHECK(scalar("S[S[a, b], c] - S[c, S[b, a]]") == pool.number(0));
+  CHECK(scalar("F[a, b]") != scalar("F[b, a]"));
+
+  // Also after a replacement, which can change the order of the ids
+  const ScalarId replaced = substitute(scalar("S[x, b]"), {{scalar("x"), scalar("S[c, a]")}}, pool);
+  CHECK(replaced == scalar("S[b, S[a, c]]"));
+
+  // A copy of the pool knows it, too
+  ScalarPool copy = pool;
+  CHECK(copy.call("S", {copy.symbol("a"), copy.symbol("b")}) == copy.call("S", {copy.symbol("b"), copy.symbol("a")}));
+  // Another pool that knows it sorts the arguments by its own ids
+  ScalarPool other;
+  other.declare_symmetric("S");
+  const ScalarId b = other.symbol("b"), a = other.symbol("a");
+  CHECK(FunKit::ScalarCopier(pool, other)(scalar("S[a, b]")) == other.call("S", {b, a}));
+}
+
 TEST_CASE("Scalar sums are flattened, sorted and collected", "[expr][scalar]")
 {
   ScalarPool pool;

@@ -174,8 +174,8 @@ namespace FunKit
     }
 
     for (const FTerm &term : result.terms)
-      result.diagrams.push_back(
-          insert(setup, route(setup, term, momenta, equation.routing_anchor), result.pool, labels, equation.rules));
+      result.diagrams.push_back(insert(setup, route(setup, term, momenta, equation.routing_anchor), result.pool, labels,
+                                       {equation.rules, equation.name}));
 
     for (const ContractSpec &contract : equation.contracts)
       result.placements.push_back(contract.basis ? place_basis(equation, contract, contract.legs)

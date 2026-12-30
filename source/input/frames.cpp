@@ -17,26 +17,24 @@
 
 namespace FunKit::input
 {
+  void declare_variables(const std::vector<std::string> &names, Theory &extended, ScalarPool &pool,
+                         const std::string &where)
+  {
+    for (auto it = names.begin(); it != names.end(); ++it) {
+      const std::string what = where + "the variable '" + *it + "' ";
+      if (!is_symbol_name(*it) || it->find('$') != std::string::npos)
+        throw InputError(what + "must be a symbol such as \"cosL\".");
+      if (std::find(names.begin(), it, *it) != it) throw InputError(what + "appears twice.");
+      if (is_loop_momentum_name(*it)) throw InputError(what + "has the name of a loop momentum.");
+      // Tensors may share a name with a variable, as T and T[a, i, j], but functions are arguments of the kernel too
+      if (const Head *head = extended.symbols.find_head(*it); head && head->kind == HeadKind::Function)
+        throw InputError(what + "is already a function.");
+      prefixed(where, [&] { extended.symbols.add_value(*it, pool.symbol(*it), "the variables of the frame"); });
+    }
+  }
+
   namespace
   {
-    // Adds the variables of a frame to the symbols its components may use. A variable may be a parameter from [symbols]
-    // too, such as the temperature: it is the same symbol then.
-    void declare_variables(const Frame &frame, Theory &extended, ScalarPool &pool, const std::string &where)
-    {
-      const std::vector<std::string> names = frame.variables();
-      for (auto it = names.begin(); it != names.end(); ++it) {
-        const std::string what = where + "the variable '" + *it + "' ";
-        if (!is_symbol_name(*it) || it->find('$') != std::string::npos)
-          throw InputError(what + "must be a symbol such as \"cosL\".");
-        if (std::find(names.begin(), it, *it) != it) throw InputError(what + "appears twice.");
-        if (is_loop_momentum_name(*it)) throw InputError(what + "has the name of a loop momentum.");
-        // Tensors may share a name with a variable, as T and T[a, i, j], but functions are arguments of the kernel too
-        if (const Head *head = extended.symbols.find_head(*it); head && head->kind == HeadKind::Function)
-          throw InputError(what + "is already a function.");
-        prefixed(where, [&] { extended.symbols.add_value(*it, pool.symbol(*it), "the variables of the frame"); });
-      }
-    }
-
     // Reads the momenta that have a list of components. `frame` has the names of all momenta
     void read_components(const json &momenta, Frame &frame, const Theory &extended, ScalarPool &pool,
                          const std::string &where)
@@ -129,7 +127,7 @@ namespace FunKit::input
       read_variables("parameters", frame.parameters);
       const std::vector<std::string> variables = frame.variables();
       Theory extended = theory;
-      declare_variables(frame, extended, theory.pool, where);
+      declare_variables(variables, extended, theory.pool, where);
 
       const json &momenta = expect_object(table.at("momenta"), where + "'momenta'");
       if (momenta.empty()) throw InputError(where + "'momenta' is empty.");
@@ -164,7 +162,7 @@ namespace FunKit::input
     for (std::vector<std::string> *variables : {&frame.loop, &frame.external, &frame.parameters})
       std::erase_if(*variables, [&](const std::string &variable) { return values.contains(variable); });
     Theory extended = theory;
-    declare_variables(frame, extended, theory.pool, "");
+    declare_variables(frame.variables(), extended, theory.pool, "");
     Elaborator elaborator(extended, {}, theory.pool);
     std::unordered_map<ScalarId, ScalarId> replacements;
     for (const auto &[variable, value] : values)

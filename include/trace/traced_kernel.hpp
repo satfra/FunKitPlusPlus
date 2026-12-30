@@ -40,6 +40,8 @@ namespace FunKit
     std::vector<Operation> operations; ///< each uses only results of earlier ones
     std::optional<PosIdx> real;        ///< the operation whose result is the real part, none if that is 0
     std::optional<PosIdx> imaginary;   ///< the operation whose result is the factor of I, none if that is 0
+    /// Whether these are products of matrices, which need many results at the same time, and not a polynomial
+    bool matrix_products = false;
   };
 
   /**
@@ -80,17 +82,24 @@ namespace FunKit
     std::vector<double> constants;     ///< the numbers that the coefficients use
     std::vector<Operation> operations; ///< computes the coefficients of all parts, as in TraceResult
     std::vector<Part> parts;           ///< the trace is their sum
+    /// Some 1/q^2, positions in TracedKernel::inputs. Where L^2/q^2 > limit for one of them, the parts cancel up to a
+    /// small rest, and the trace is computed without the table. None if the table is always exact enough.
+    std::vector<PosIdx> limited_inverses{};
+    int limit = 0;
   };
 
   /// @brief One result of a kernel: a sum of traces with coefficients.
   struct KernelOutput {
-    /// @brief A trace times a scalar.
+    /// @brief A trace times a scalar, or the real part of this product.
     struct Term {
-      ScalarId coefficient; ///< in TracedKernel::scalars; it may contain I
-      PosIdx trace;         ///< the position in TracedKernel::traces
+      ScalarId coefficient;   ///< in TracedKernel::scalars; it may contain I
+      PosIdx trace;           ///< the position in TracedKernel::traces
+      bool real_part = false; ///< whether it is only the real part
     };
     std::string name;        ///< e.g. the contraction and the basis element
     std::vector<Term> terms; ///< none for 0
+    /// What is added after the integration over the loop momentum, in TracedKernel::scalars; none for 0
+    std::optional<ScalarId> constant = {};
   };
 
   /**
@@ -111,7 +120,7 @@ namespace FunKit
   };
 
   /**
-   * @brief The values of a kernel's outputs at a point, in their order.
+   * @brief The values of a kernel's outputs at a point, in their order, without KernelOutput::constant.
    * @param kernel the kernel
    * @param point the values of its symbols, momenta and functions
    * @param with_tables whether traces that have a table are computed with it

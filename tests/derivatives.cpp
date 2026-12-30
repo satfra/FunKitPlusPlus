@@ -68,3 +68,72 @@ TEST_CASE("An error in a parallel derivative can be caught", "[derivative][paral
   FunKit::FEq equation(2 * FunKit::FUNKIT_OMP_MIN, lower_propagator);
   REQUIRE_THROWS_AS(FunKit::resolve_derivatives(setup, equation), FunKit::Exc::UpperIndex);
 }
+
+TEST_CASE("Derivative of a field with a lower index", "[derivative][indices]")
+{
+  // phi_1 phi^1 -> gamma_{31} phi^1 + phi_1 gamma_3^1 = 2 phi_3
+  auto [setup, feq] = FunKit::parse(BOILERPLATE_DIR + "scalar.toml");
+  const auto phi = setup.field_to_idx("phi");
+  FunKit::FTerm term;
+  term.push_back({FunKit::ObjectType::FDOp, {{phi, 3}}});
+  term.push_back({FunKit::ObjectType::Field, {{phi, -1}}});
+  term.push_back({FunKit::ObjectType::Field, {{phi, 1}}});
+
+  FunKit::FEq result = FunKit::resolve_fdop(setup, term);
+  FunKit::prune(setup, result);
+  REQUIRE(result.size() == 2);
+  for (const auto &derivative : result) {
+    REQUIRE(derivative.value == 1);
+    REQUIRE(derivative.size() == 1);
+    REQUIRE(derivative[0].type == FunKit::ObjectType::Field);
+    REQUIRE(derivative[0].legs[0] == FunKit::LegT{phi, -3});
+  }
+}
+
+TEST_CASE("Derivative of a lower field with a partner is an input error", "[derivative][indices]")
+{
+  auto [setup, feq] = FunKit::parse(BOILERPLATE_DIR + "yukawa.toml");
+  const auto psi = setup.field_to_idx("psi");
+  const auto psibar = setup.field_to_idx("psibar");
+  for (const auto derivative : {psi, psibar}) {
+    FunKit::FTerm term;
+    term.push_back({FunKit::ObjectType::FDOp, {{derivative, 3}}});
+    term.push_back({FunKit::ObjectType::Field, {{psibar, 1}}});
+    term.push_back({FunKit::ObjectType::Field, {{psi, -1}}});
+    REQUIRE_THROWS_AS(FunKit::resolve_fdop(setup, term), FunKit::InputError);
+  }
+}
+
+TEST_CASE("Derivatives of a metric contracted with fields", "[derivative][indices]")
+{
+  // d/dpsi^4 d/dpsibar^3 of gamma_{12} psibar^1 psi^2, compared with the same derivatives of Rdot_{12} psibar^1 psi^2,
+  // for both leg orders of the metric
+  auto [setup, feq] = FunKit::parse(BOILERPLATE_DIR + "yukawa.toml");
+  const auto psi = setup.field_to_idx("psi");
+  const auto psibar = setup.field_to_idx("psibar");
+  const auto rdot = setup.type_to_idx("Rdot");
+
+  const auto differentiate = [&](FunKit::Object tensor) {
+    FunKit::FTerm term;
+    term.push_back({FunKit::ObjectType::FDOp, {{psi, 4}}});
+    term.push_back({FunKit::ObjectType::FDOp, {{psibar, 3}}});
+    term.push_back(std::move(tensor));
+    term.push_back({FunKit::ObjectType::Field, {{psibar, 1}}});
+    term.push_back({FunKit::ObjectType::Field, {{psi, 2}}});
+    FunKit::FEq result;
+    result.push_back(term);
+    FunKit::resolve_derivatives(setup, result);
+    FunKit::prune(setup, result);
+    REQUIRE(result.size() == 1);
+    REQUIRE(result[0].size() == 1);
+    const auto &legs = result[0][0].legs;
+    return result[0].value * FunKit::Rational(setup.gamma(legs[0], legs[1]));
+  };
+
+  for (const std::vector<FunKit::LegT> &legs :
+       {std::vector<FunKit::LegT>{{psibar, -1}, {psi, -2}}, {{psi, -2}, {psibar, -1}}}) {
+    const auto reference = differentiate({rdot, {legs[0], legs[1]}});
+    REQUIRE_FALSE(reference == FunKit::Rational(0));
+    REQUIRE(differentiate({FunKit::ObjectType::gamma, {legs[0], legs[1]}}) == reference);
+  }
+}

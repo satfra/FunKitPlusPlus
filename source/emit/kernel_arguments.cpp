@@ -95,6 +95,22 @@ namespace FunKit
       return it == node.args.end() ? Rational(0) : node.weights[static_cast<std::size_t>(it - node.args.begin())];
     }
 
+    // The number a term is multiplied with
+    Rational coefficient_of(ScalarId term, const ScalarPool &pool)
+    {
+      const ScalarNode node = pool.node(term);
+      return node.kind == ScalarKind::Number || node.kind == ScalarKind::Mul ? node.number : Rational(1);
+    }
+
+    // Whether a term is a product of a positive number and even powers
+    bool is_never_negative(ScalarId term, const ScalarPool &pool)
+    {
+      const ScalarNode node = pool.node(term);
+      if (node.kind == ScalarKind::Number) return node.number > 0;
+      return node.kind == ScalarKind::Mul && node.number > 0 &&
+             std::ranges::all_of(node.weights, [](const Rational &n) { return n.is_integer() && n.num() % 2 == 0; });
+    }
+
     // A factor that all terms of a sum have in common, and the rest: a^2/2 and 3 - b for 3 a^2/2 - a^2 b/2. The rest
     // has integer coefficients without a common divisor; its number, or else its first one, is positive. So sums that
     // differ by a factor have the same rest. Other scalars have nothing in common.
@@ -138,19 +154,15 @@ namespace FunKit
       const std::size_t leading = constant == terms.end() ? 0 : static_cast<std::size_t>(constant - terms.begin());
       if (constant != terms.end()) take_out(ScalarId(*constant));
       // The largest number that leaves integers
-      const auto coefficient = [&](ScalarId term) {
-        const ScalarNode product = pool.node(term);
-        return product.kind == ScalarKind::Number || product.kind == ScalarKind::Mul ? product.number : Rational(1);
-      };
       std::int64_t divisor = 0;
       Rational denominator = 1;
       for (const ScalarId term : terms) {
-        const Rational x = coefficient(term);
+        const Rational x = coefficient_of(term, pool);
         divisor = std::gcd(divisor, x.num());
         denominator = denominator * Rational(x.den() / std::gcd(denominator.num(), x.den()));
       }
       const Rational largest = Rational(divisor) / denominator;
-      take_out(pool.number(coefficient(terms[leading]) < 0 ? -largest : largest));
+      take_out(pool.number(coefficient_of(terms[leading], pool) < 0 ? -largest : largest));
       return {common, pool.add(terms)};
     }
 
@@ -166,7 +178,18 @@ namespace FunKit
         factors.push_back(pool.number(node.number));
       }
       for (std::size_t i = 0; i < bases.size(); ++i) {
-        const auto [common, rest] = split_common_factor(bases[i], pool);
+        auto [common, rest] = split_common_factor(bases[i], pool);
+        if (!exponents[i].is_integer()) {
+          // (c x)^e = c^e x^e only holds for a positive c
+          if (coefficient_of(common, pool) < 0) {
+            common = pool.mul(pool.number(-1), common);
+            rest = pool.mul(pool.number(-1), rest);
+          }
+          if (!is_never_negative(common, pool)) {
+            common = pool.number(1);
+            rest = bases[i];
+          }
+        }
         factors.push_back(pool.pow(common, exponents[i]));
         factors.push_back(pool.pow(rest, exponents[i]));
       }
@@ -356,9 +379,11 @@ namespace FunKit
     {
       for (ScalarId &input : kernel.inputs)
         f(input);
-      for (KernelOutput &output : kernel.outputs)
+      for (KernelOutput &output : kernel.outputs) {
         for (KernelOutput::Term &term : output.terms)
           f(term.coefficient);
+        if (output.constant) f(*output.constant);
+      }
     }
 
     // Throws if the kernel has symbols or functions that are not among its arguments
